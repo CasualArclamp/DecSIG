@@ -4,7 +4,7 @@
 //! All times are seconds since the start of the source.
 
 use crate::card::{Card, Feed};
-use crate::identify::{AUDIO_CENTRES, BROADCAST, CHANNEL, Report, State, identify, is_wide, try_mode};
+use crate::identify::{AUDIO_CENTRES, BROADCAST, CHANNEL, Report, State, identify_in, is_wide, try_mode};
 use crate::measure::{band, measure};
 use crate::monitor::Band;
 use decdrm_kiwi::{KiwiAddress, KiwiConfig, KiwiState, KiwiStream};
@@ -168,6 +168,9 @@ impl Live {
         let mut g = self.shared.tune.lock().unwrap();
         g.0 = t;
         g.1 += 1;
+        drop(g);
+        // The old name is not for the new channel.
+        self.shared.view.lock().unwrap().report = None;
     }
 
     /// Select the signal at a frequency: its edges come from the last 3 seconds.
@@ -181,8 +184,19 @@ impl Live {
             m.x[m.x.len().saturating_sub((3.0 * rate) as usize)..].to_vec()
         };
         let (centre, width) = edges(&x, rate, hz).unwrap_or((hz, 500.0));
-        self.set_tune(Tune { centre, width: (width * 1.2 + 100.0).max(200.0), auto: false });
+        self.set_tune(Tune { centre, width: (width * 1.1 + 60.0).max(150.0), auto: false });
     }
+}
+
+/// The edges of the signal in a report. The measured edges count when they agree with the
+/// mode. In other cases, for example with a second signal in the channel, the mode counts.
+pub fn found_band(r: &Report, centre: f64) -> Band {
+    let measured = Band { centre: centre + r.measured.centre_hz, width: r.measured.width_hz };
+    let named = r.top().filter(|t| t.state != State::Unknown).and_then(|t| Some((r.found.as_ref()?, t)));
+    let Some((f, t)) = named else { return measured };
+    let (c, w) = (centre + f.offset_hz, t.entry.width_hz);
+    let agree = (0.6 * w..1.35 * w).contains(&measured.width) && (measured.centre - c).abs() < 0.25 * w;
+    if agree { measured } else { Band { centre: c, width: w } }
 }
 
 /// Reads the new samples and the band of the decoder.
@@ -200,11 +214,8 @@ impl Tap {
             let band = match (&v.report, tune.auto) {
                 (_, false) => Band { centre: tune.centre, width: tune.width },
                 (Some(r), _) => {
-                    let named = r.top().filter(|t| t.state != State::Unknown).and_then(|t| Some((r.found.as_ref()?, t)));
-                    match named {
-                        Some((f, t)) => Band { centre: v.centre + f.offset_hz, width: t.entry.width_hz * 1.15 + 60.0 },
-                        None => Band { centre: v.centre + r.measured.centre_hz, width: r.measured.width_hz * 1.1 + 60.0 },
-                    }
+                    let b = found_band(r, v.centre);
+                    Band { centre: b.centre, width: b.width * 1.15 + 60.0 }
                 }
                 // Nothing has a name yet: all of a voice channel.
                 (None, _) => Band { centre: if v.iq { 0.0 } else { 1600.0 }, width: 3000.0 },
@@ -456,7 +467,8 @@ fn look(x: &[C32], rate: f64, iq: bool, tune: Tune, wide: bool, keep: Option<f64
     let width = if tune.auto { if wide { BROADCAST } else { CHANNEL } } else { tune.width.min(10_000.0) };
     let y = channel(x, rate, centre, width);
     let hints: Vec<f64> = if iq { vec![0.0] } else { AUDIO_CENTRES.iter().map(|a| a - centre).chain([0.0]).collect() };
-    Look { report: identify(&y, &hints), centre, width }
+    let room = (!tune.auto).then_some(width);
+    Look { report: identify_in(&y, &hints, room), centre, width }
 }
 
 /// The end of the last symbol or output, seconds from the start of the window.

@@ -31,7 +31,8 @@ cargo run --release -p decsig-cli -- identify recording.mp3
 - Select "Sound card", the input device and the type of signal, then "Start".
 - Select "KiwiSDR", then a receiver in the list. The list shows only receivers whose
   owners permit apps.
-- Click a signal on the waterfall to select it. Drag to set the edges.
+- Click a signal on the waterfall to select it, or drag to make a box. Drag an edge of the
+  box to change it, and drag its top bar to move it. "Auto" finds the signal again.
 - Turn the wheel on the waterfall to zoom.
 - "Monitor" plays the band-pass filter of the decoder. Right click it to select the sound
   output.

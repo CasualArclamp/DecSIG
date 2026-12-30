@@ -104,11 +104,18 @@ pub fn try_mode(x: &[C32], id: &str, centre: f64, width: f64) -> Option<Found> {
 
 /// Name the signal in a channel at 12 kHz. `hints` are more centres to try, Hz.
 pub fn identify(x: &[C32], hints: &[f64]) -> Report {
+    identify_in(x, hints, None)
+}
+
+/// The same for a box that the user made, `room` Hz wide: a name must fit in the box.
+pub fn identify_in(x: &[C32], hints: &[f64], room: Option<f64>) -> Report {
+    let inside = |c: f64| room.is_none_or(|r| c.abs() <= r / 2.0);
+    let fits = |id: &str, f: &Found| inside(f.offset_hz) && room.is_none_or(|r| entry(id).is_none_or(|e| e.width_hz <= 1.5 * r + 60.0));
     let measured = measure(x);
     let mut centres = vec![measured.centre_hz];
     // The wide modes search 120 Hz to each side, so centres near each other are not necessary.
     for h in hints {
-        if centres.iter().all(|c: &f64| (c - h).abs() > 70.0) {
+        if inside(*h) && centres.iter().all(|c: &f64| (c - h).abs() > 70.0) {
             centres.push(*h);
         }
     }
@@ -136,7 +143,7 @@ pub fn identify(x: &[C32], hints: &[f64]) -> Report {
                 (m.id, job)
             })
             .collect();
-        jobs.into_iter().map(|(id, j)| (id, j.join().unwrap_or(None))).collect()
+        jobs.into_iter().map(|(id, j)| (id, j.join().unwrap_or(None).filter(|f| fits(id, f)))).collect()
     });
     // One reader serves all teleprinter systems, and also a signal without a name.
     let mut reader = None;
@@ -201,4 +208,21 @@ pub const AUDIO_CENTRES: [f64; 3] = [1800.0, 1440.0, 1500.0];
 
 pub fn name(id: &str) -> &'static str {
     entry(id).map_or("", |e| e.name.as_str())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use decsig_dsp::{Rng, chan};
+
+    #[test]
+    fn a_name_must_fit_in_the_box() {
+        let x = (decsig_modes::mode("cis-12").unwrap().generate)(&mut Rng::new(3), 8.0);
+        let y = chan::pass(&x, &chan::model("awgn").unwrap(), 20.0, 0.0, 4);
+        let top = |r: Report| r.found.map(|f| f.mode);
+        assert_eq!(top(identify(&y, &[0.0])), Some("cis-12"));
+        assert_eq!(top(identify_in(&y, &[0.0], Some(3000.0))), Some("cis-12"));
+        // A box of 300 Hz in the same signal cannot have a signal of 2.6 kHz.
+        assert_ne!(top(identify_in(&y, &[0.0], Some(300.0))), Some("cis-12"));
+    }
 }

@@ -7,6 +7,7 @@
 mod app;
 mod history;
 mod look;
+mod select;
 mod views;
 
 use decsig_dsp::file::Kind;
@@ -36,6 +37,8 @@ fn main() -> eframe::Result {
         let (w, h) = v.split_once(',')?;
         Some([w.parse().ok()?, h.parse().ok()?])
     });
+    // Test drags, "X0,Y0,X1,Y1" with ";" between them. "+" at the end keeps the button down.
+    let drags = value("--drag").unwrap_or_default();
     let monitor = value("--monitor").and_then(|v| v.parse().ok());
     let history = a.iter().any(|v| v == "--history");
     let about = a.iter().any(|v| v == "--about");
@@ -67,6 +70,14 @@ fn main() -> eframe::Result {
         Box::new(move |cc| {
             let app = app::App::new(cc, source, shot.map(|s| (s.into(), after)), show);
             let app = if history { app.history() } else { app };
+            let mut app = app;
+            app.test_drop = !drags.ends_with('+');
+            for d in drags.trim_end_matches('+').split(';') {
+                let v: Vec<f32> = d.split(',').filter_map(|v| v.parse().ok()).collect();
+                if let [a, b, c, d] = v[..] {
+                    app.test_drags.push((egui::pos2(a, b), egui::pos2(c, d)));
+                }
+            }
             let app = if let Some(v) = monitor { app.monitor(v) } else { app };
             let app = if about { app.about() } else { app };
             Ok(Box::new(if list { app.receivers() } else { app }))

@@ -2,13 +2,14 @@
 //! The window, layout 3: all measurement views are open.
 
 use crate::look::{APP, AXIS, BAD, BAR, DIM, GOOD, HEAD, LINE, SELECT, TEXT, WARN, WELL, font};
+use crate::select::{self, Drag, Part};
 use crate::views::{Dots, Graph, Mark, Picture, Waterfall, snap};
 use decsig_dsp::file::Kind;
 use decsig_engine::card::{self, Feed};
 use decsig_engine::kiwis::{self, Receiver};
-use decsig_engine::live::{Live, Source, Tune};
+use decsig_engine::live::{self, Live, Source, Tune};
 use decsig_engine::measure::{ACF_MS, BAUD_MAX};
-use decsig_engine::monitor::{self, Monitor};
+use decsig_engine::monitor::{self, Band, Monitor};
 use decsig_engine::{Report, State};
 use decsig_modes::codes::{self, Code};
 use decsig_modes::{Item, Out, Point, View};
@@ -225,7 +226,14 @@ pub struct App {
     waterfall: Waterfall,
     /// The part of the source on show, 0 to 1.
     span: (f64, f64),
-    drag: Option<f64>,
+    drag: Option<Drag>,
+    /// The box round the signal.
+    band: Option<Band>,
+    /// Drags for a test without a mouse: from and to, points. One each second.
+    pub test_drags: Vec<(egui::Pos2, egui::Pos2)>,
+    /// Let the button go at the end of the last drag.
+    pub test_drop: bool,
+    test_step: u32,
     /// Points that wait for their time, and points on show.
     wait: VecDeque<Point>,
     dots: VecDeque<Point>,
@@ -268,6 +276,9 @@ pub struct App {
     frames: VecDeque<f64>,
 }
 
+/// Frames before each test drag.
+const TEST_WAIT: u32 = 240;
+
 impl App {
     pub fn new(cc: &eframe::CreationContext, source: Option<Source>, shot: Option<(PathBuf, f64)>, show: Option<Show>) -> Self {
         crate::look::apply(&cc.egui_ctx);
@@ -286,6 +297,10 @@ impl App {
             waterfall: Waterfall::new(),
             span: (0.0, 1.0),
             drag: None,
+            band: None,
+            test_drags: vec![],
+            test_drop: true,
+            test_step: 0,
             wait: VecDeque::new(),
             dots: VecDeque::new(),
             keep: 2000,
@@ -399,6 +414,12 @@ impl App {
         (self.failed, self.view) = (v.failed, v.view.or(self.view));
         self.status.clone_from(&v.status);
         self.report.clone_from(&v.report);
+        let tune = l.tune();
+        self.band = match &v.report {
+            _ if !tune.auto => Some(Band { centre: tune.centre, width: tune.width }),
+            Some(r) => Some(select::follow(self.band, live::found_band(r, v.centre), dt)),
+            None => None,
+        };
         let (now, ended) = (v.now, v.ended);
         drop(v);
         if fresh {
@@ -573,7 +594,8 @@ impl App {
                 let f = self.khz.map_or(format!("{c:.0} Hz"), |k| format!("{:.3} kHz", k + c / 1000.0));
                 ui.label(RichText::new(f).color(Color32::WHITE).size(15.0).strong());
                 if ui.selectable_label(t.auto, "Auto").on_hover_text("Follow the strongest signal").clicked() {
-                    l.set_tune(Tune { auto: !t.auto, centre: c, width: 3400.0 });
+                    let b = self.band.unwrap_or(Band { centre: c, width: 3400.0 });
+                    l.set_tune(Tune { auto: !t.auto, centre: b.centre, width: b.width });
                 }
             }
             self.monitor_bar(ui);
@@ -641,8 +663,11 @@ impl App {
     }
 
     fn shown_centre(&self) -> f64 {
-        let m = self.report.as_ref().map_or(0.0, |r| r.found.as_ref().map_or(r.measured.centre_hz, |f| f.offset_hz));
-        self.centre + m
+        match (&self.report, self.band) {
+            (Some(r), _) => self.centre + r.found.as_ref().map_or(r.measured.centre_hz, |f| f.offset_hz),
+            (None, Some(b)) => b.centre,
+            _ => self.centre,
+        }
     }
 
     fn waterfall(&mut self, ui: &mut Ui, rect: Rect, rows: Vec<Vec<f32>>) {
@@ -670,28 +695,69 @@ impl App {
             p.text(pos2(x, rect.bottom()), Align2::CENTER_BOTTOM, t, font(9.0), DIM);
             f += step;
         }
-        // The channel on show.
-        if let Some(r) = &self.report {
-            let (c, w) =
-                (self.shown_centre(), r.found.as_ref().and_then(|f| decsig_modes::mode(f.mode)).map_or(r.measured.width_hz, |m| m.width));
-            let col = state_colour(r.state);
-            for e in [c - w / 2.0, c + w / 2.0] {
-                p.line_segment([pos2(x_of(e), pic.top()), pos2(x_of(e), pic.bottom())], Stroke::new(1.0, col.gamma_multiply(0.8)));
+        // The box round the signal: what the decoder and the Monitor use.
+        let hit = ui.interact(pic, ui.id().with("waterfall"), Sense::click_and_drag());
+        let room = if self.iq { -self.rate / 2.0..=self.rate / 2.0 } else { 0.0..=self.rate / 2.0 };
+        let near = 6.0 * span / f64::from(pic.width());
+        let part = |q: Pos2, b: Option<Band>| select::part(b, hz(q.x), near, q.y < pic.top() + 22.0);
+        if hit.drag_started()
+            && let Some(q) = ui.input(|i| i.pointer.press_origin())
+        {
+            self.drag = Some(Drag::new(part(q, self.band), hz(q.x), self.band));
+        }
+        let mut show = self.band;
+        if let (Some(d), Some(q)) = (self.drag, hit.interact_pointer_pos()) {
+            let b = d.to(hz(q.x), &room);
+            show = Some(b);
+            if hit.drag_stopped()
+                && let Some(l) = &self.live
+            {
+                l.set_tune(Tune { centre: b.centre, width: b.width, auto: false });
+                (self.band, self.report) = (Some(b), None);
             }
-            let bar = Rect::from_x_y_ranges(x_of(c - w / 2.0)..=x_of(c + w / 2.0), pic.top()..=pic.top() + 3.0);
-            p.rect_filled(bar, 0.0, col);
-            let name = r.top().map_or("unknown", |t| t.entry.name.as_str());
-            let g = p.layout_no_wrap(name.to_string(), font(11.0), col);
+        }
+        if !hit.dragged() {
+            self.drag = None;
+        }
+        if let Some(b) = show {
+            let on = self.drag.is_some();
+            let col = match &self.report {
+                _ if on => Color32::WHITE,
+                Some(r) => state_colour(r.state),
+                None => DIM,
+            };
+            let (x0, x1) = (x_of(b.centre - b.width / 2.0), x_of(b.centre + b.width / 2.0));
+            let line = Stroke::new(1.0, col.gamma_multiply(0.8));
+            for x in [x0, x1] {
+                p.line_segment([pos2(x, pic.top()), pos2(x, pic.bottom())], line);
+                // The handle.
+                p.rect_filled(Rect::from_center_size(pos2(x, pic.center().y), vec2(5.0, 22.0)), 1.0, col);
+            }
+            p.line_segment([pos2(x0, pic.bottom() - 0.5), pos2(x1, pic.bottom() - 0.5)], line);
+            p.rect_filled(Rect::from_x_y_ranges(x0..=x1, pic.top()..=pic.top() + 3.0), 0.0, col);
+            if on {
+                p.rect_filled(Rect::from_x_y_ranges(x0..=x1, pic.y_range()), 0.0, Color32::from_white_alpha(22));
+            }
+            let name = match &self.report {
+                _ if on => format!("{:.0} Hz wide", b.width),
+                Some(r) => r.top().map_or("unknown", |t| t.entry.name.as_str()).to_string(),
+                None => "reading".into(),
+            };
+            let g = p.layout_no_wrap(name, font(11.0), col);
             let at = pos2(
-                (x_of(c) - g.size().x / 2.0).clamp(pic.left() + 90.0, (pic.right() - g.size().x - 4.0).max(pic.left() + 90.0)),
+                ((x0 + x1) / 2.0 - g.size().x / 2.0).clamp(pic.left() + 90.0, (pic.right() - g.size().x - 4.0).max(pic.left() + 90.0)),
                 pic.top() + 5.0,
             );
             p.rect_filled(Rect::from_min_size(at, g.size()).expand2(vec2(4.0, 1.0)), 0.0, WELL);
             p.galley(at, g, col);
         }
         title(&p, pic, "WATERFALL");
-        let hit = ui.interact(pic, ui.id().with("waterfall"), Sense::click_and_drag());
         if let Some(q) = hit.hover_pos() {
+            ui.ctx().set_cursor_icon(match self.drag.map_or_else(|| part(q, self.band), |d| d.part) {
+                Part::Left | Part::Right => egui::CursorIcon::ResizeHorizontal,
+                Part::Bar => egui::CursorIcon::Move,
+                Part::New => egui::CursorIcon::Crosshair,
+            });
             p.line_segment([pos2(q.x, pic.top()), pos2(q.x, pic.bottom())], Stroke::new(1.0, Color32::from_white_alpha(70)));
             let f = hz(q.x);
             let t = self.khz.map_or(format!("{f:.0} Hz"), |k| format!("{:.3} kHz", k + f / 1000.0));
@@ -703,20 +769,6 @@ impl App {
                 let w = ((b - a) * k).clamp(200.0 / self.rate, 1.0);
                 let s = (at - (at - a) / (b - a) * w).clamp(0.0, 1.0 - w);
                 self.span = (s, s + w);
-            }
-        }
-        if hit.drag_started() {
-            self.drag = ui.input(|i| i.pointer.press_origin()).map(|q| hz(q.x));
-        }
-        if let (Some(from), Some(q)) = (self.drag, hit.interact_pointer_pos()) {
-            let r = Rect::from_x_y_ranges(x_of(from).min(q.x)..=x_of(from).max(q.x), pic.y_range());
-            p.rect_filled(r, 0.0, Color32::from_white_alpha(30));
-            if hit.drag_stopped() {
-                self.drag = None;
-                let to = hz(q.x);
-                if let Some(l) = &self.live {
-                    l.set_tune(Tune { centre: (from + to) / 2.0, width: (to - from).abs().max(100.0), auto: false });
-                }
             }
         }
         if let (true, Some(q), Some(l)) = (hit.clicked(), hit.interact_pointer_pos(), &self.live) {
@@ -1157,6 +1209,32 @@ fn inside(ui: &mut Ui, r: Rect, f: impl FnOnce(&mut Ui)) {
 }
 
 impl eframe::App for App {
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
+        // Each drag has 40 steps, then a pause.
+        let Some(&(a, b)) = self.test_drags.first() else { return };
+        self.test_step += 1;
+        let n = self.test_step;
+        let at = |k: u32| a + (b - a) * (k.min(40) as f32 / 40.0);
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        match n.checked_sub(TEST_WAIT) {
+            None => {}
+            Some(0) => raw.events.extend([egui::Event::PointerMoved(a), button(a, true)]),
+            Some(k @ 1..=40) => raw.events.push(egui::Event::PointerMoved(at(k))),
+            // The last drag stays down for the picture.
+            Some(41) if self.test_drags.len() > 1 || self.test_drop => raw.events.push(button(b, false)),
+            Some(60) if self.test_drags.len() > 1 => {
+                self.test_drags.remove(0);
+                self.test_step = 0;
+            }
+            _ => {}
+        }
+    }
+
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         // 60 pictures a second, also on a faster screen. egui takes one frame (16.7 ms) off
