@@ -1,0 +1,105 @@
+// made by CasualArclamp
+//! The modes of DecSIG. Each mode has a generator, and a matched test that also
+//! decodes. A test takes one channel at 12 kHz with the signal near 0 Hz.
+
+pub mod ale;
+pub mod cw;
+pub mod dsc;
+pub mod fax;
+pub mod fec;
+pub mod fsk;
+pub mod ft8;
+pub mod hfdl;
+pub mod psk31;
+pub mod rls;
+pub mod rtty;
+pub mod s4285;
+pub mod sitor;
+pub mod tables;
+
+use decsig_dsp::{C32, Rng};
+
+/// Which picture shows the symbols of a mode.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum View {
+    #[default]
+    Constellation,
+    Eye,
+    Envelope,
+    Picture,
+}
+
+/// Something that a decoder gave, at `t` seconds of the input.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Item {
+    pub t: f64,
+    pub out: Out,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub enum Out {
+    /// Part of a running text.
+    Text(String),
+    /// One full message or call.
+    Line(String),
+    Bits(Vec<u8>),
+    /// One line of a picture, black = 0.
+    Row(Vec<u8>),
+}
+
+/// One point of the symbol picture. Constellation: an equalised symbol.
+/// Eye: `re` is the tone level (-1 to 1), `im` the place in the symbol pair (0 to 2).
+/// Envelope: `re` is the level.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Point {
+    pub t: f64,
+    pub v: C32,
+}
+
+/// The result of a matched test.
+#[derive(Clone, Debug, Default)]
+pub struct Found {
+    pub mode: &'static str,
+    /// The test passed: a known sequence, a parity rule or a CRC agrees.
+    pub proved: bool,
+    /// 0 to 1: the share of the checks that passed.
+    pub quality: f32,
+    pub why: String,
+    /// The centre of the signal against the centre of the channel.
+    pub offset_hz: f64,
+    pub baud: f64,
+    pub detail: String,
+    pub view: View,
+    pub points: Vec<Point>,
+    pub items: Vec<Item>,
+}
+
+pub struct Mode {
+    pub id: &'static str,
+    /// Occupied width, Hz: the channel filter for the test.
+    pub width: f64,
+    /// At least this many seconds of signal for a fair test.
+    pub seconds: f64,
+    pub generate: fn(&mut Rng, f64) -> Vec<C32>,
+    pub test: fn(&[C32]) -> Option<Found>,
+}
+
+pub fn all() -> &'static [Mode] {
+    const M: &[Mode] = &[
+        Mode { id: "cw", width: 200.0, seconds: 8.0, generate: cw::generate, test: cw::test },
+        Mode { id: "rtty", width: 400.0, seconds: 8.0, generate: rtty::generate, test: rtty::test },
+        Mode { id: "psk31", width: 80.0, seconds: 8.0, generate: psk31::generate, test: psk31::test },
+        Mode { id: "ft8", width: 60.0, seconds: 13.0, generate: ft8::generate, test: ft8::test },
+        Mode { id: "sitor-b", width: 300.0, seconds: 6.0, generate: sitor::generate, test: sitor::test },
+        Mode { id: "dsc", width: 300.0, seconds: 7.0, generate: dsc::generate, test: dsc::test },
+        Mode { id: "ale-2g", width: 2000.0, seconds: 3.0, generate: ale::generate, test: ale::test },
+        Mode { id: "hfdl", width: 2400.0, seconds: 3.0, generate: hfdl::generate, test: hfdl::test },
+        Mode { id: "stanag-4285", width: 2750.0, seconds: 3.0, generate: s4285::generate, test: s4285::test },
+        Mode { id: "wefax", width: 1200.0, seconds: 8.0, generate: fax::generate, test: fax::test },
+    ];
+    M
+}
+
+pub fn mode(id: &str) -> Option<&'static Mode> {
+    all().iter().find(|m| m.id == id)
+}
