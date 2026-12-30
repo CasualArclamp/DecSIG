@@ -147,6 +147,7 @@ fn test(x: &[C32], id: &'static str, baud: f64, shifts: &[f64]) -> Option<Found>
         a.0.len().cmp(&b.0.len()).then(clear(&a.3).total_cmp(&clear(&b.3)))
     })?;
     Some(Found {
+        map: None,
         mode: id,
         proved: true,
         quality: 1.0,

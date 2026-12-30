@@ -1,0 +1,7 @@
+name = "HF trading link, FMCW idle"
+group = "Trading links"
+modulation = "FMCW"
+width_hz = 10000
+users = "Trading companies"
+description = "The idle signal of a data link between financial markets: 120 sweeps each second, 10 kHz wide. Variants have 96 or 240."
+wiki = "https://www.sigidwiki.com/wiki/HF_trading_link_'120_Hz_FMCW_idle_tone'"

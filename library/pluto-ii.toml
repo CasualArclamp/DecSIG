@@ -1,0 +1,8 @@
+name = "PLUTO II radar"
+group = "Radar and sounders"
+modulation = "FMCW"
+width_hz = 20000
+frame_ms = 20
+users = "UK military, Cyprus"
+description = "Over-the-horizon radar with 50, 25 or 12.5 sweeps each second, 20 or 40 kHz wide."
+wiki = "https://www.sigidwiki.com/wiki/PLUTO_II_OTH_Radar"

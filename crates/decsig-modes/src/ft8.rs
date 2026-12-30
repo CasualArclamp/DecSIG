@@ -323,6 +323,7 @@ pub fn test(x: &[C32]) -> Option<Found> {
     let start = m.first().map_or(0.0, |v| v.start);
     let d = tone_level(&decsig_dsp::lowpass(&decsig_dsp::mix(x, -mid, FS), 35.0, 60.0), 0.0, 7.0 * BAUD, BAUD);
     Some(Found {
+        map: None,
         mode: "ft8",
         proved: !m.is_empty(),
         quality: if m.is_empty() { best } else { 1.0 },

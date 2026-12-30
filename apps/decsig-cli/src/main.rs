@@ -1,10 +1,15 @@
 // made by CasualArclamp
 //! decsig: name and decode the signals of a recording.
 
+/// The tests use many large blocks of memory for a short time. The allocator of the system
+/// is slow with them.
+#[global_allocator]
+static MEMORY: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 use decsig_dsp::chan::{model, models, pass};
 use decsig_dsp::file::{Kind, Recording, read, write_audio};
 use decsig_dsp::{C32, FS, Rng, channel, spec};
-use decsig_engine::identify::{AUDIO_CENTRES, BROADCAST, identify, is_wide, name};
+use decsig_engine::identify::{AUDIO_CENTRES, BROADCAST, identify, identify_wide, is_wide, name};
 use decsig_engine::live::{Live, Source};
 use decsig_engine::{Report, State, measure};
 use decsig_modes::codes::{self, Code};
@@ -58,6 +63,19 @@ fn select(r: &Recording, centre: Option<f64>, width: Option<f64>) -> (Vec<C32>, 
 }
 
 fn run(r: &Recording, centre: Option<f64>, width: Option<f64>) -> (Report, f64) {
+    if r.rate > 20_000.0 {
+        let part = &r.x[r.x.len().saturating_sub((r.rate * 1.5) as usize)..];
+        let n = ((r.rate / 50.0) as usize).max(64);
+        let hz = r.rate / n as f64;
+        let auto = measure::band(&spec::psd(part, n), hz)
+            .map_or((0.0, 0.0), |(a, b, _)| (((a + b) as f64 / 2.0 - (n / 2) as f64) * hz, (b - a + 1) as f64 * hz));
+        let (c, w) = (centre.unwrap_or(auto.0), width.unwrap_or(auto.1));
+        if w > 11_000.0
+            && let Some(rep) = identify_wide(part, r.rate, c, w)
+        {
+            return (rep, c);
+        }
+    }
     let (x, c) = select(r, centre, width);
     let hints: Vec<f64> = if r.iq { vec![] } else { AUDIO_CENTRES.iter().map(|a| a - c).collect() };
     let first = identify(&x, &hints);
@@ -351,6 +369,7 @@ fn command(mut a: Args) -> Result<(), String> {
                 println!();
             }
         }
+        "--version" => println!("decsig {}", env!("CARGO_PKG_VERSION")),
         "modes" => {
             all().iter().for_each(|m| println!("{:12} {}", m.id, name(m.id)));
             println!();

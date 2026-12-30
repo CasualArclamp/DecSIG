@@ -1,0 +1,7 @@
+name = "Foghorn radar"
+group = "Radar and sounders"
+modulation = "FMCW"
+width_hz = 10000
+users = "Chinese military"
+description = "Over-the-horizon radar with sweeps of 10 kHz, 42 to 83 each second."
+wiki = "https://www.sigidwiki.com/wiki/Chinese_'Foghorn'_OTH_radar"

@@ -122,10 +122,26 @@ pub fn golay_parity(d: u16) -> u16 {
 
 /// The nearest code word: its data and the number of wrong bits.
 pub fn golay_decode(w: u32) -> (u16, u32) {
-    static WORDS: std::sync::OnceLock<Vec<u32>> = std::sync::OnceLock::new();
-    let words = WORDS.get_or_init(|| (0..4096u32).map(|d| d << 12 | u32::from(golay_parity(d as u16))).collect());
-    let (d, e) = words.iter().enumerate().map(|(d, c)| (d, (c ^ w).count_ones())).min_by_key(|v| v.1).unwrap();
-    (d as u16, e)
+    // For each difference of the parity: the smallest number of wrong bits, and the data
+    // bits of each pattern with this number.
+    static WRONG: std::sync::OnceLock<Vec<(u32, Vec<u16>)>> = std::sync::OnceLock::new();
+    let wrong = WRONG.get_or_init(|| {
+        let mut t = vec![(9, vec![]); 4096];
+        for e in (0..1u32 << 24).filter(|e| e.count_ones() <= 4) {
+            let (d, n) = ((e >> 12) as u16, e.count_ones());
+            let t = &mut t[usize::from((e & 0xFFF) as u16 ^ golay_parity(d))];
+            if n < t.0 {
+                *t = (n, vec![]);
+            }
+            if n == t.0 {
+                t.1.push(d);
+            }
+        }
+        t
+    });
+    let d = (w >> 12 & 0xFFF) as u16;
+    let (n, v) = &wrong[usize::from((w & 0xFFF) as u16 ^ golay_parity(d))];
+    (v.iter().map(|e| d ^ e).min().unwrap_or(d), *n)
 }
 
 #[cfg(test)]
@@ -136,6 +152,17 @@ mod tests {
     #[test]
     fn crc_check_value() {
         assert_eq!(crc16(b"123456789"), 0x906E);
+    }
+
+    #[test]
+    fn golay_finds_the_nearest_word() {
+        let words: Vec<u32> = (0..4096u32).map(|d| d << 12 | u32::from(golay_parity(d as u16))).collect();
+        let mut r = Rng::new(6);
+        for _ in 0..3000 {
+            let w = r.next_u64() as u32 & 0xFF_FFFF;
+            let (d, e) = words.iter().enumerate().map(|(d, c)| (d, (c ^ w).count_ones())).min_by_key(|v| v.1).unwrap();
+            assert_eq!(golay_decode(w), (d as u16, e));
+        }
     }
 
     #[test]

@@ -4,8 +4,8 @@
 use decsig_engine::monitor::Band;
 use std::ops::RangeInclusive;
 
-/// The widest channel that the decoder reads.
-const MOST: f64 = 10_000.0;
+/// The widest channel. Over 10 kHz only the reader for phase-shift signals operates.
+const MOST: f64 = 100_000.0;
 const LEAST: f64 = 50.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]

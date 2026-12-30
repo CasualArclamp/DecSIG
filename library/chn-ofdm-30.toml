@@ -1,0 +1,8 @@
+name = "CHN OFDM-30"
+group = "Military and diplomatic"
+modulation = "PSK, many carriers"
+width_hz = 2450
+baud = [60.0]
+users = "Chinese military, probable"
+description = "Bursts of 30 carriers, 75 Hz apart, with a pilot tone. Four tones start each burst."
+wiki = "https://www.sigidwiki.com/wiki/Chinese_30-tone_OFDM_modem"

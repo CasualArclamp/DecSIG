@@ -377,6 +377,7 @@ pub fn test(x: &[C32]) -> Option<Found> {
     }
     let code = fits.map_or(String::new(), |a| format!(", {:.0} % of the code agrees", 100.0 * a));
     Some(Found {
+        map: None,
         mode: "stanag-4539",
         proved: sigma > 14.0 && level > 0.1,
         quality: level.sqrt().min(1.0),

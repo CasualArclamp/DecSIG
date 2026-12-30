@@ -3,30 +3,33 @@
 DecSIG identifies HF signals and decodes them. It measures a signal, names it,
 shows its symbols at 60 Hz and decodes it.
 
-> **Work in progress.** Inputs: files, sound card (audio, IF or I/Q) and KiwiSDR.
-> There is no release yet.
+[![release](https://img.shields.io/github/v/release/CasualArclamp/DecSIG?logo=github&label=release)](https://github.com/CasualArclamp/DecSIG/releases/latest) [![downloads](https://img.shields.io/github/downloads/CasualArclamp/DecSIG/total?logo=github&label=downloads)](https://github.com/CasualArclamp/DecSIG/releases)
 
-62 modes have a test, a decoder and a mode card:
+![DecSIG with a 29B6 Kontayner radar](docs/decsig.png)
 
-- General: CW, RTTY, PSK31, FT8, SITOR-A, SITOR-B, DSC, HFDL, WEFAX, DRM, packet radio
-  (300 and 1200 Bd).
-- Military: 2G, 3G and 4G ALE, STANAG 4285, 4415, 4529 and 4539, MIL-STD-188-110
-  (serial, 16-tone and 39-tone), Link-11 (CLEW and SLEW).
-- CIS, phase modulation: CIS-12, 16, 20, 45, 60, 93, 112, 128, 1200, 3000 and OFDM-121.
-- CIS, tones: CIS-11, 14, 36-50, 40.5, 50-50, 81-81, 3x144 VFT, 3xBaudot VFT, MFSK-11,
-  16 (XPB), 20 (XPA), 21-13 and 68, CROWD36.
-- FSK teleprinters: ARQ-E, ARQ-E3, ARQ-N, ARQ-M2, ARQ-M4, ARQ6, POL-ARQ, SI-FEC,
-  SWED-ARQ and asynchronous links.
+Inputs: files, sound card (audio, IF or I/Q) and KiwiSDR.
 
-DecSIG also gives the baud, the shift and the bits of an unknown two-tone FSK signal.
-The [test results](docs/RESULTS.md) show which names are proved on real recordings.
+DecSIG names [82 modes](docs/MODES.md):
+
+- Military: 2G, 3G and 4G ALE, ALIS, STANAG, MIL-STD-188-110, Link-11.
+- CIS: 25 modes with phase modulation or tones.
+- Asian modems: CHN 4+4, CHN OFDM-30, JPN OFDM-30+1+2.
+- FSK teleprinters, SkyOFDM and CLOVER-II, 2000 and 2500.
+- Radars: Kontayner, PLUTO II, Foghorn, ROTHR, JORN, SuperDARN and others, with a view of
+  the delay and the Doppler shift.
+- HF trading links: FMCW, comb and OQPSK.
+- General: CW, RTTY, PSK31, FT8, SITOR, DSC, HFDL, WEFAX, DRM and packet radio.
+
+DecSIG also reads unknown signals. For PSK, OQPSK and two-tone FSK it gives the baud, the
+symbols, the autocorrelation and the bits.
+
+A "proved" name passed a test for a known sequence, frame or rate. A "probable" name can be
+wrong. The [test results](docs/RESULTS.md) show the names of real recordings.
 
 ## Use
 
-```
-cargo run --release -p decsig-gui
-cargo run --release -p decsig-cli -- identify recording.mp3
-```
+Get the program for Windows or Linux from the
+[releases](https://github.com/CasualArclamp/DecSIG/releases). No installation is necessary.
 
 - Select "Sound card", the input device and the type of signal, then "Start".
 - Select "KiwiSDR", then a receiver in the list. The list shows only receivers whose
@@ -44,14 +47,25 @@ cargo run --release -p decsig-cli -- identify recording.mp3
 - "Auto" also unpacks e-mails that an HF mail link sends as gzip data.
 - The dashed lines show where the frame and the baud of the named mode must be.
 
-To make the portable Windows files in `exe`, run `scripts/build-portable.ps1`.
+## Build
+
+Install [Rust](https://rustup.rs), then run:
+
+```
+cargo run --release -p decsig-gui
+cargo run --release -p decsig-cli -- identify recording.mp3
+```
+
+- Linux needs the packages in the [CI file](.github/workflows/ci.yml).
+- `scripts/build-portable.ps1` puts the portable Windows files in `exe`.
 
 ## Documents
 
+- [Modes](docs/MODES.md)
 - [Design and plan](docs/DESIGN.md)
 - [Test results](docs/RESULTS.md)
 
-The mode data and samples are from the
+The mode data is from the
 [Signal Identification Wiki](https://www.sigidwiki.com/).
 
 If this software is useful to you, please think about a
@@ -67,4 +81,5 @@ against [gr-digitalhf](https://github.com/ohleck/gr-digitalhf) (GPL-3.0-or-later
 follows MIL-STD-188-141B. 4G ALE follows MIL-STD-188-141D and is checked against
 [hermes-radio-daemon](https://github.com/Rhizomatica/hermes-radio-daemon) (GPL-3.0-or-later). The DRM receiver is the core of
 [DecDRM](https://github.com/CasualArclamp/DecDRM) (GPL-2.0-or-later). The Link-11 SLEW
-sequence is from the [i56578-swl blog](https://i56578-swl.blogspot.com/).
+sequence and the data of the Japanese modem are from the
+[i56578-swl blog](https://i56578-swl.blogspot.com/).

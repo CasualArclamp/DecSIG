@@ -1,0 +1,10 @@
+name = "ALIS"
+group = "Military and diplomatic"
+modulation = "FSK"
+width_hz = 270
+baud = [228.66]
+shift_hz = [170]
+frame_ms = 485.4
+users = "Diplomatic services, Rohde & Schwarz modems"
+description = "Automatic link set-up, version 1. Short blocks with a pause after each block."
+wiki = "https://www.sigidwiki.com/wiki/Automatic_Link_Set-up_(ALIS)"

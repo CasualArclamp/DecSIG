@@ -325,7 +325,7 @@ KiwiSDR recordings are 2 minutes maximum, on one receiver at a time.
 | M1.5 | Window with the selected layout and the 60 Hz constellation |
 | M1.6 | KiwiSDR input, test on real clips |
 | M2 | The other 50 modes, the network, the teach function |
-| | M2 done: MIL-STD-188-110 serial, 16-tone and 39-tone, STANAG 4415, STANAG 4539, CIS-12, sound card input, KiwiSDR list, 3G ALE, Link-11, CIS-1200, CIS-3000, DRM, reader for unknown FSK |
+| | M2 done: MIL-STD-188-110 serial, 16-tone and 39-tone, STANAG 4415, STANAG 4539, CIS-12, sound card input, KiwiSDR list, 3G ALE, Link-11, CIS-1200, CIS-3000, DRM, readers for unknown FSK and PSK, CIS modes, radars, trading links, CLOVER, ALIS, Asian OFDM modes |
 | M3 | Sound card, SDR hardware, SDR++ server, 8 VFOs, 7z database |
 | M4 | Band scan, Linux build, v0.1 and a public repo |
 

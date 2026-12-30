@@ -300,6 +300,7 @@ pub fn test(x: &[C32]) -> Option<Found> {
     names.sort_unstable();
     names.dedup();
     Some(Found {
+        map: None,
         mode: "ale-4g",
         proved: true,
         quality: best.level.clamp(0.0, 1.0).sqrt(),

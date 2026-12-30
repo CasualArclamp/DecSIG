@@ -339,6 +339,7 @@ pub fn test(x: &[C32]) -> Option<Found> {
     let kinds: Vec<String> = frames.iter().map(|f| rate(f.1.kind).to_string()).collect();
     let snr = frames.iter().map(|f| f.1.snr).fold(-99.0, f32::max);
     Some(Found {
+        map: None,
         mode: "hfdl",
         proved: good > 0 || top > 0.22,
         quality: (top * 2.0).min(1.0).max(if good > 0 { 0.9 } else { 0.0 }),

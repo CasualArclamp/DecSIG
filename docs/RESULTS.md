@@ -1,6 +1,6 @@
 # Test results
 
-Date: 2026-12-30. SNR is in 3 kHz. The tests use the CPU only.
+Date: 2026-12-31. SNR is in 3 kHz. The tests use the CPU only.
 
 ## Name rate
 
@@ -43,6 +43,15 @@ AWGN:
 | CIS MFSK-16, CIS MFSK-68 | 0 | 8 to 10 | 10 | 10 |
 | CROWD36 | 4 | 10 | 10 | 10 |
 | CIS MFSK-11 | 0 | 2 | 10 | 10 |
+| Chirpsounder, trading comb, CLOVER-II, CLOVER-2000 | 10 | 10 | 10 | 10 |
+| CLOVER-2500 | 1 | 10 | 10 | 10 |
+| ALIS | - | 10 | 10 | 10 |
+| PLUTO II, Kontayner, trading FMCW | 0 | 0 | 10 | 10 |
+| SuperDARN | 0 | 2 | 10 | 10 |
+| Foghorn | 0 | 0 | 3 | 10 |
+| ROTHR | 0 | 5 | 6 | 8 |
+| SkyOFDM | 0 | 0 | 10 | 10 |
+| CHN 4+4, CHN OFDM-30 | 0 | 0 | 0 | 10 |
 
 Fading (ITU-R F.1487, mid-latitude, moderate):
 
@@ -87,6 +96,17 @@ Fading (ITU-R F.1487, mid-latitude, moderate):
 | CIS MFSK-16, CIS MFSK-68 | 0 | 0 to 1 | 10 | 10 |
 | CROWD36 | 2 | 5 | 10 | 10 |
 | CIS MFSK-11 | 0 | 0 | 0 | 9 |
+| CLOVER-II, CLOVER-2000, CLOVER-2500 | - | 9 | 9 to 10 | 10 |
+| ALIS | - | 7 | 9 | 9 |
+| PLUTO II | - | 0 | 10 | 10 |
+| Kontayner, SuperDARN, chirpsounder, trading FMCW and comb | - | - | 10 | 10 |
+| ROTHR | - | - | 9 | 10 |
+| Foghorn | - | - | 4 | 10 |
+| SkyOFDM | - | 0 | 2 | 10 |
+| CHN OFDM-30 | - | 1 | 0 | 10 |
+| CHN 4+4 | - | 0 | 0 | 7 |
+
+A "-" shows that there was no run.
 
 The curves of the CIS modes are from before the last changes to their rules for radars and
 rare tones. CIS-40.5 and CIS 81-81 have no known frame, so their name is never "proved".
@@ -104,7 +124,7 @@ before the change.
 ## Real clips
 
 The score uses the audio clips of the Signal Identification Wiki that were on
-the computer: 852, 30 s maximum of each. 148 clips are "proved":
+the computer: 852, 30 s maximum of each. 220 clips are "proved":
 
 - The names agree with the wiki names for almost all of these clips.
 - One selective call of ITU-R M.493-4 shows as DSC, which uses related symbols.
@@ -116,9 +136,72 @@ the computer: 852, 30 s maximum of each. 148 clips are "proved":
 - Three clips (4605 kHz, 13.045 MHz unidentified, 6.363 MHz HFXL) agree with CIS-12 or
   STANAG 4539, but their file names do not confirm it.
 
-The score ran for all clips after the CIS modes came in. No clip lost its proved name.
-159 clips are "probable". This state is not reliable: some of these names are
+The score ran for all clips after the radars and the data modes came in. No clip lost its proved name.
+171 clips are "probable". This state is not reliable: some of these names are
 wrong.
+
+## Radars and sounders
+
+| Name | Rule | Real clips |
+|---|---|---|
+| 29B6 Kontayner | 10, 40 or 50 sweeps/s with its slope | 7 wiki clips, and a recording on 10512.5 kHz |
+| PLUTO II | 12.5, 25 or 50 sweeps/s with its slope | 11 clips |
+| Foghorn | Its sweep rates and slope | 7 clips. The 42 Hz clips show as "Radar, FMCW" |
+| ROTHR | Its sweep rates and slope | 4 clips |
+| SuperDARN | The pulse tables with 7 and 8 pulses | 3 clips. One clip (WAL) has no name |
+| Chirpsounder | One straight line of 100 kHz/s | 3 clips of other signals, with a line at 100.0 to 100.4 kHz/s |
+| JORN | "Probable" at most | 23 clips. One clip of a different mode (SYS3000 FEC) also shows as JORN |
+| Sunflower | "Probable" at most | No clip |
+| Radar, FMCW | A sweep that repeats, with no known name | 10 clips, and 13 "probable". Five of the 10 are JORN clips |
+
+- The delay-Doppler view takes the place of the bit raster. It shows the echoes against
+  the strongest path. The absolute range is not known.
+- No name yet: CODAR, Ghadir, Podsolnukh, one PLUTO II clip and one ionosonde clip.
+
+## Trading links
+
+| Signal | Result |
+|---|---|
+| 192 kHz wiki clip | OQPSK, 48000 Bd |
+| Recording, 10790 kHz | OQPSK, 48000 Bd, symbol SNR 6 dB |
+| Recordings, 10850.1 kHz and 10635 kHz | OQPSK, 12000 Bd, 4 ms frame |
+| FMCW and comb clips | Proved. Two "oddity" clips have no name |
+
+The reader cannot tell OQPSK from MSK. A strong echo decreases the symbol SNR.
+
+## Unknown PSK
+
+A blind reader finds BPSK, QPSK, 8PSK and OQPSK with no known name. It shows the symbols,
+the autocorrelation and the raw bits. The state stays "unknown". The proof is with generated
+signals.
+
+## CLOVER, ALIS and OFDM modes
+
+| Mode | Real clips |
+|---|---|
+| CLOVER-II | 7 clips |
+| CLOVER-2000 | 7 of 8. The weak clip has no name |
+| CLOVER-2500 | 1 of 1 |
+| ALIS | 1 of 1: 56 of 59 blocks have the correct fixed bits |
+| CHN 4+4 | 3 of 3 |
+| CHN OFDM-30 | 1 proved, 3 "probable" |
+| SkyOFDM | 1 of 1. The rule comes from this same clip |
+| JPN OFDM-30+1+2 | No recording was available: "probable" at most |
+
+The output of these modes is the name and the symbols, with raw bits for some of them.
+
+## CPU time
+
+The values are for one 16-thread PC, as a part of one core:
+
+| Condition | Before | Now |
+|---|---|---|
+| Window, no signal | 12.8 % | 0.6 % |
+| Window, live file | 557 % | 253 % |
+| Command line, noise only | 447 % | 215 % |
+
+The tests share their filters, use at most 6 threads, and do not repeat equal work. All
+clips that had a proved name kept it.
 
 ## Military PSK modes
 

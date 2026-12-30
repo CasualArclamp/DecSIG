@@ -1,0 +1,8 @@
+name = "HF trading link, OQPSK"
+group = "Trading links"
+modulation = "OQPSK"
+width_hz = 60000
+baud = [48000.0, 24000.0, 12000.0]
+users = "Trading companies"
+description = "A fast data link between financial markets, 48, 24 or 12 kBd. It needs a source with a wide band."
+wiki = "https://www.sigidwiki.com/wiki/Ultra_Low_Latency_(ULL)_Electronic_Trading_Network"

@@ -264,6 +264,7 @@ fn find(x: &[C32], k: &Kind) -> Option<Found> {
     let hz = first + tune + if steady { f64::from(angle) / TAU * k.baud } else { 0.0 };
     let middle = (k.tones as f64 - 1.0) / 2.0 * k.spacing;
     Some(Found {
+        map: None,
         mode: k.id,
         proved: sigma > 14.0 && good + k.tones / 20 >= k.tones && outside == 0 && rule > 0.92 && spread < 9.0 && share > least,
         quality: (sigma / (sigma + 20.0)).min(1.0) * good as f32 / k.tones as f32,

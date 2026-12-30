@@ -140,6 +140,7 @@ pub fn read_shift(x: &[C32], centre: f64, width: f64) -> Option<(Found, f64)> {
     }
     let again = period(&bits).map_or(String::new(), |(n, _)| format!(", repeats each {n} bits ({:.1} ms)", n as f64 / b * 1000.0));
     let found = Found {
+        map: None,
         mode: "fsk",
         proved: false,
         quality: clear,

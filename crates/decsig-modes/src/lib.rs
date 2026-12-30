@@ -5,10 +5,14 @@
 pub mod ale;
 pub mod ale3g;
 pub mod ale4g;
+pub mod alis;
 pub mod arq;
+pub mod blind;
 pub mod burst;
+pub mod chn44;
 pub mod cis;
 pub mod cisfsk;
+pub mod clover;
 pub mod codes;
 pub mod cw;
 pub mod drm;
@@ -26,6 +30,7 @@ pub mod packet;
 pub mod packet_radio;
 pub mod parallel;
 pub mod psk31;
+pub mod radar;
 pub mod rls;
 pub mod rtty;
 pub mod s4285;
@@ -47,6 +52,8 @@ pub enum View {
     Eye,
     Envelope,
     Picture,
+    /// `im` is the place in the period (0 to 1), `re` the frequency (-1 to 1 = 8 kHz).
+    Sweep,
 }
 
 /// Something that a decoder gave, at `t` seconds of the input.
@@ -95,6 +102,8 @@ pub struct Found {
     pub view: View,
     pub points: Vec<Point>,
     pub items: Vec<Item>,
+    /// Radars only.
+    pub map: Option<radar::Map>,
 }
 
 pub struct Mode {
@@ -171,6 +180,25 @@ pub fn all() -> &'static [Mode] {
         Mode { id: "swed-arq", width: 600.0, seconds: 8.0, generate: arq::swed, test: arq::test_swed },
         Mode { id: "packet-300", width: 500.0, seconds: 5.0, generate: packet_radio::generate_300, test: packet_radio::test_300 },
         Mode { id: "packet-1200", width: 2600.0, seconds: 3.0, generate: packet_radio::generate_1200, test: packet_radio::test_1200 },
+        Mode { id: "alis", width: 600.0, seconds: 5.0, generate: alis::generate, test: alis::test },
+        Mode { id: "chn-4+4", width: 2900.0, seconds: 4.0, generate: chn44::generate, test: chn44::test },
+        Mode { id: "chn-ofdm-30", width: 2900.0, seconds: 4.0, generate: ofdm::chn30, test: ofdm::test_chn30 },
+        Mode { id: "skyofdm", width: 2900.0, seconds: 7.0, generate: ofdm::sky28, test: ofdm::test_sky },
+        Mode { id: "jpn-ofdm-30", width: 2900.0, seconds: 7.0, generate: ofdm::jpn30, test: ofdm::test_jpn30 },
+        Mode { id: "clover-ii", width: 1000.0, seconds: 4.0, generate: clover::clover_ii, test: clover::test_ii },
+        Mode { id: "clover-2000", width: 2800.0, seconds: 4.0, generate: clover::clover_2000, test: clover::test_2000 },
+        Mode { id: "clover-2500", width: 3200.0, seconds: 4.0, generate: clover::clover_2500, test: clover::test_2500 },
+        Mode { id: "pluto-ii", width: 9000.0, seconds: 5.0, generate: radar::pluto, test: radar::test_pluto },
+        Mode { id: "kontayner", width: 9000.0, seconds: 5.0, generate: radar::kontayner, test: radar::test_kontayner },
+        Mode { id: "foghorn", width: 9000.0, seconds: 5.0, generate: radar::foghorn, test: radar::test_foghorn },
+        Mode { id: "rothr", width: 8200.0, seconds: 5.0, generate: radar::rothr, test: radar::test_rothr },
+        Mode { id: "jorn", width: 9000.0, seconds: 5.0, generate: radar::jorn, test: radar::test_jorn },
+        Mode { id: "sunflower", width: 9000.0, seconds: 5.0, generate: radar::sunflower, test: radar::test_sunflower },
+        Mode { id: "hft-fmcw", width: 9000.0, seconds: 5.0, generate: radar::hft, test: radar::test_hft },
+        Mode { id: "hft-comb", width: 9000.0, seconds: 5.0, generate: radar::comb_make, test: radar::test_comb },
+        Mode { id: "superdarn", width: 9000.0, seconds: 5.0, generate: radar::superdarn, test: radar::test_darn },
+        Mode { id: "chirpsounder", width: 9000.0, seconds: 5.0, generate: radar::chirp, test: radar::test_chirp },
+        Mode { id: "oth-fmcw", width: 9000.0, seconds: 5.0, generate: radar::oth, test: radar::test_oth },
     ];
     M
 }

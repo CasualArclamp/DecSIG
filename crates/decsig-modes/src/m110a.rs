@@ -289,6 +289,7 @@ fn beginning(bank: &Bank, mode: &'static str, starts: &[Start]) -> Option<Found>
         }
     }
     Some(Found {
+        map: None,
         mode,
         proved: s.hits.len() >= 2 || best.level > 0.4,
         quality: best.level.clamp(0.0, 1.0).sqrt(),
@@ -601,6 +602,7 @@ pub fn test(x: &[C32]) -> Option<Found> {
         }
     }
     Some(Found {
+        map: None,
         mode: "mil-188-110",
         proved: lock.sigma > 25.0 && lock.level * probe as f32 > 1.6 || begun.is_some_and(|s| s.hits.len() >= 2),
         // Without the message in the probes, a STANAG 4415 signal can look the same.
@@ -764,6 +766,7 @@ pub fn test_4415(x: &[C32]) -> Option<Found> {
         }
     }
     Some(Found {
+        map: None,
         mode: "stanag-4415",
         proved: sigma > 25.0 && (found.is_some() || level > 0.6) || begun.is_some_and(|s| s.hits.len() >= 2),
         // The parity rule of the code is a second proof.

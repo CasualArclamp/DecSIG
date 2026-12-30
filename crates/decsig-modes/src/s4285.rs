@@ -318,6 +318,7 @@ fn find(x: &[C32], baud: f64, mode: &'static str) -> Option<Found> {
     }
     let rate = data.map_or(String::new(), |d| format!(", {}", d.name));
     Some(Found {
+        map: None,
         mode,
         proved: ratio > 6.0 && best.0 > 0.075,
         quality: level.sqrt().min(1.0),

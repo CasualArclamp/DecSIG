@@ -170,6 +170,7 @@ pub fn test(x: &[C32]) -> Option<Found> {
             let q = ((r.quality - 0.64) / 0.36).max(0.0);
             if ok && best.as_ref().is_none_or(|b| q > b.quality) {
                 best = Some(Found {
+                    map: None,
                     mode: "psk31",
                     proved: r.quality > 0.85 && r.good >= 12 && share > 0.94 && short * 100 < all * 78,
                     quality: q,

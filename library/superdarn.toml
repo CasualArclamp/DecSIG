@@ -1,0 +1,7 @@
+name = "SuperDARN"
+group = "Radar and sounders"
+modulation = "Pulse sets"
+width_hz = 6000
+users = "Research stations, worldwide"
+description = "Research radar for the ionosphere near the poles. It sends sets of 7 or 8 short pulses with unequal gaps."
+wiki = "https://www.sigidwiki.com/wiki/SuperDARN_(Super_Dual_Auroral_Radar_Network)"

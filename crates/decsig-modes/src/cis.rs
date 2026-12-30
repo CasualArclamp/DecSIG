@@ -98,6 +98,7 @@ pub fn test_1200(x: &[C32]) -> Option<Found> {
         all.extend(out);
     }
     Some(Found {
+        map: None,
         mode: "cis-1200",
         proved: long > 0 || clear > 0,
         quality: best.level.clamp(0.0, 1.0).sqrt(),
@@ -158,6 +159,7 @@ pub fn test_3000(x: &[C32]) -> Option<Found> {
         all.extend(out);
     }
     Some(Found {
+        map: None,
         mode: "cis-3000",
         proved: true,
         quality: best.level.clamp(0.0, 1.0).sqrt(),

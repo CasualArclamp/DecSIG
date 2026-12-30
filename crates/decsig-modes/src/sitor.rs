@@ -139,6 +139,7 @@ pub fn test(x: &[C32]) -> Option<Found> {
     let kinds = codes.iter().collect::<std::collections::BTreeSet<_>>().len();
     let turns = (1..=6).any(|p| codes.len() > 3 * p && codes.windows(p + 1).filter(|w| w[0] == w[p]).count() * 10 > 7 * (codes.len() - p));
     Some(Found {
+        map: None,
         mode: "sitor-b",
         // An idle signal of another mode can repeat a few characters.
         proved: quality > 0.75 && kinds >= 6 && !turns,

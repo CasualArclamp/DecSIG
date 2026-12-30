@@ -187,6 +187,7 @@ pub fn test(x: &[C32]) -> Option<Found> {
     }
     let quality = good as f32 / checked as f32;
     Some(Found {
+        map: None,
         mode: "dsc",
         proved: calls > 0 || (quality > 0.8 && checked >= 30),
         quality,

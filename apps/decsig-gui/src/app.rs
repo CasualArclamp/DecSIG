@@ -12,6 +12,7 @@ use decsig_engine::measure::{ACF_MS, BAUD_MAX};
 use decsig_engine::monitor::{self, Band, Monitor};
 use decsig_engine::{Report, State};
 use decsig_modes::codes::{self, Code};
+use decsig_modes::radar::Map;
 use decsig_modes::{Item, Out, Point, View};
 use eframe::egui::{self, Align2, Color32, ColorImage, Pos2, Rect, RichText, Sense, Stroke, Ui, pos2, vec2};
 use std::collections::VecDeque;
@@ -866,6 +867,16 @@ impl App {
                     }
                 }
             }
+            Some(View::Sweep) => {
+                title_text = "SWEEP 60 Hz";
+                let top = 20.0 * k;
+                let room = h as f32 - top;
+                d.hline((top + room / 2.0) as usize, AXIS);
+                // One period from left to right, 8 kHz from the bottom to the top.
+                for p in &self.dots {
+                    d.dot(p.v.im * w as f32, top + room * (0.5 - p.v.re * 0.48));
+                }
+            }
             _ => {
                 title_text = "SYMBOLS 60 Hz";
                 let s = w.min(h) as f32 * 0.36;
@@ -983,6 +994,10 @@ impl App {
         let inner = Rect::from_min_max(rect.min + vec2(4.0, 18.0), rect.max - vec2(4.0, 3.0));
         let (r, [w, h]) = snap(ui.ctx(), inner);
         let mut note = String::new();
+        let report = self.report.clone();
+        if let Some(m) = report.as_ref().and_then(|r| r.found.as_ref()).and_then(|f| f.map.as_ref()) {
+            return self.paths(ui, rect, r, [w, h], m);
+        }
         if self.frame > 0 && !self.bits.is_empty() {
             // Whole pixels for each bit, so that no bit is lost.
             let q = (w / self.frame).clamp(1, 4);
@@ -1020,6 +1035,49 @@ impl App {
         }
         title(&p, rect, "BIT RASTER");
         p.text(rect.right_top() + vec2(-5.0, 2.0), Align2::RIGHT_TOP, note, font(10.0), DIM);
+    }
+
+    /// The echoes of a radar: the delay from left to right, the Doppler shift from bottom to top.
+    fn paths(&mut self, ui: &mut Ui, rect: Rect, r: Rect, [w, h]: [usize; 2], m: &Map) {
+        const RANGE: f32 = 40.0;
+        let colours = crate::look::palette();
+        let place = |i: usize, n: usize, of: usize| {
+            let f = ((i as f32 + 0.5) * of as f32 / n as f32 - 0.5).clamp(0.0, of as f32 - 1.001);
+            (f as usize, f.fract())
+        };
+        let mut img = ColorImage::filled([w, h], WELL);
+        for y in 0..h {
+            let (b, v) = place(y, h, m.high);
+            for x in 0..w {
+                let (a, u) = place(x, w, m.wide);
+                let at = |a: usize, b: usize| m.db[b * m.wide + a];
+                let db = (at(a, b) * (1.0 - u) + at(a + 1, b) * u) * (1.0 - v) + (at(a, b + 1) * (1.0 - u) + at(a + 1, b + 1) * u) * v;
+                img.pixels[y * w + x] = colours[((1.0 + db / RANGE).clamp(0.0, 1.0) * 255.0) as usize];
+            }
+        }
+        self.p_bits.show(ui, r, img);
+        let p = ui.painter_at(rect);
+        let text = |at: egui::Pos2, side: Align2, s: String| {
+            let g = p.layout_no_wrap(s, font(10.0), TEXT);
+            let place = side.anchor_size(at, g.size());
+            p.rect_filled(place.expand(1.0), 0.0, Color32::from_black_alpha(150));
+            p.galley(place.min, g, TEXT);
+        };
+        text(r.left_top() + vec2(2.0, 2.0), Align2::LEFT_TOP, format!("+{:.0} Hz", m.doppler));
+        text(r.left_center() + vec2(2.0, 0.0), Align2::LEFT_CENTER, "0 Hz".into());
+        text(r.left_bottom() + vec2(2.0, -2.0), Align2::LEFT_BOTTOM, format!("-{:.0} Hz", m.doppler));
+        // A mark at each full step of the delay.
+        let span = m.delay.1 - m.delay.0;
+        let step = [0.5, 1.0, 2.0, 5.0].into_iter().find(|s| span / s <= 6.0).unwrap_or(10.0);
+        for i in 0..=(m.delay.1 / step) as usize {
+            let ms = i as f64 * step;
+            let x = r.left() + ((ms - m.delay.0) / span) as f32 * r.width();
+            if x < r.right() - 14.0 {
+                text(egui::pos2(x, r.bottom() - 2.0), Align2::CENTER_BOTTOM, format!("{ms}"));
+            }
+        }
+        title(&p, rect, "DELAY AND DOPPLER");
+        p.text(rect.right_top() + vec2(-5.0, 2.0), Align2::RIGHT_TOP, "delay in ms, 40 dB", font(10.0), DIM);
     }
 
     fn card(&self, ui: &mut Ui) {
@@ -1075,7 +1133,10 @@ impl App {
             return self.history_list(ui, copy);
         }
         let mut note = String::new();
-        if read && bits.is_empty() {
+        let radar = self.report.as_ref().and_then(|r| r.top()).is_some_and(|t| t.entry.group == "Radar and sounders");
+        if radar && self.text.is_empty() {
+            note = "A radar sends no data. The delay and Doppler view shows its echoes.".into();
+        } else if read && bits.is_empty() {
             note = if self.text.is_empty() { "No bits yet".into() } else { "This mode gives text, not raw bits".into() };
         } else if read {
             let from = if corrected { "after error correction" } else { "raw bits, before error correction" };
@@ -1239,7 +1300,10 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         // 60 pictures a second, also on a faster screen. egui takes one frame (16.7 ms) off
         // this time, and the rest ends a little before the next refresh.
-        ctx.request_repaint_after(std::time::Duration::from_micros(31_100));
+        // With no signal nothing moves, so some pictures a second are sufficient. A mouse or a
+        // key always makes a new picture at once.
+        let still = self.live.as_ref().is_none_or(|l| l.view().ended) && self.wait.is_empty() && self.shot.is_none();
+        ctx.request_repaint_after(std::time::Duration::from_micros(if still { 200_000 } else { 31_100 }));
         let (dt, time) = ctx.input(|i| (f64::from(i.unstable_dt), i.time));
         self.frames.push_back(time);
         if self.frames.len() > 240 {

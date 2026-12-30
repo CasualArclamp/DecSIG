@@ -166,6 +166,7 @@ pub fn test(x: &[C32]) -> Option<Found> {
         return None;
     }
     Some(Found {
+        map: None,
         mode: "cw",
         proved: quality > 0.62 && share > 0.9 && chars >= 8 && varied,
         quality,

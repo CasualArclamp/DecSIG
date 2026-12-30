@@ -4,6 +4,11 @@
 //! decsig-gui [FILE] [--kiwi HOST:PORT --khz F] [--card NAME --feed audio|right|iq|qi] [--iq | --audio] [--shot FILE.png --after S] [--receivers] [--monitor VOLUME] [--size W,H] [--code strings|ascii|ita2|...]
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+/// The tests use many large blocks of memory for a short time. The allocator of the system
+/// is slow with them.
+#[global_allocator]
+static MEMORY: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 mod app;
 mod history;
 mod look;

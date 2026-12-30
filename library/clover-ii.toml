@@ -1,0 +1,9 @@
+name = "CLOVER-II"
+group = "Data"
+modulation = "PSK, tone pulses"
+width_hz = 500
+baud = [31.25]
+frame_ms = 32.0
+users = "HAL Communications modems"
+description = "Four tones, 125 Hz apart, send smooth pulses one after the other. The spectrum has sharp edges."
+wiki = "https://www.sigidwiki.com/wiki/CLOVER-II"

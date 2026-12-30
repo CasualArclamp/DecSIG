@@ -1,0 +1,8 @@
+name = "CHN 4+4"
+group = "Military and diplomatic"
+modulation = "PSK, many carriers"
+width_hz = 2500
+baud = [75.0]
+users = "Chinese military"
+description = "Eight carriers in two groups of four, 300 Hz apart, with a space of 450 Hz in the middle."
+wiki = "https://www.sigidwiki.com/wiki/Chinese_4%2B4"

@@ -1,0 +1,8 @@
+name = "SkyOFDM"
+group = "Military and diplomatic"
+modulation = "PSK, many carriers"
+width_hz = 2400
+baud = [64.0]
+users = "Diplomatic services, SkySweeper modems"
+description = "22 or 28 carriers, about 86 Hz apart, with a special symbol after each four."
+wiki = "https://www.sigidwiki.com/wiki/SkyOFDM"

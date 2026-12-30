@@ -99,6 +99,7 @@ pub fn test(x: &[C32]) -> Option<Found> {
         _ => "64QAM hierarchical",
     };
     Some(Found {
+        map: None,
         mode: "drm",
         proved,
         quality: (good as f32 / (good + bad).max(1) as f32).sqrt(),

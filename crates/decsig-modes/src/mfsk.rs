@@ -175,6 +175,7 @@ fn find(x: &[C32], k: &Kind) -> Option<Found> {
         })
         .collect();
     Some(Found {
+        map: None,
         mode: k.id,
         proved: f.symbols.len() >= 40
             && (f.grid > 0.75 && f.clock > 0.55 && f.used * 10 >= tones * 6 || f.grid > 0.9 && f.clock > 0.7 && f.used * 2 >= tones),

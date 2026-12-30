@@ -11,7 +11,7 @@ use crate::m110a::{START, scramble};
 use crate::rls::psk;
 use crate::serial::{Bank, Set, Slot, equalise, psk_set, snr, soft_bits, symbol};
 use crate::{Found, Item, Out, Point, View};
-use decsig_dsp::{C32, FS, Rng, shape};
+use decsig_dsp::{C32, C64, FS, Rng, shape};
 use std::f64::consts::TAU;
 
 // --- SLEW ---
@@ -86,6 +86,7 @@ pub fn test_slew(x: &[C32]) -> Option<Found> {
     }
     let set = if fields > 0 { psk_set(&noise) } else { Set::Psk(2) };
     Some(Found {
+        map: None,
         mode: "link-11-slew",
         proved: best.level > if fields > 0 { 0.35 } else { 0.7 },
         quality: best.level.clamp(0.0, 1.0).sqrt(),
@@ -183,9 +184,8 @@ fn turns(x: &[C32], w: &[Vec<C32>], hz: f64, from: usize, step: usize, count: us
         .zip(&TONES[1..])
         .map(|(w, f)| {
             let own = decsig_dsp::cis(-TAU * ((f - MIDDLE + hz) * step as f64 / FS).fract());
-            let v: Vec<C32> = (0..=count)
-                .map(|k| x.get(from + k * step..from + k * step + LEN).map_or(C32::ZERO, |s| s.iter().zip(w).map(|(a, b)| a * b).sum()))
-                .collect();
+            let v: Vec<C32> =
+                (0..=count).map(|k| x.get(from + k * step..from + k * step + LEN).map_or(C32::ZERO, |s| decsig_dsp::dot_c(s, w))).collect();
             v.windows(2)
                 .map(|p| {
                     let d = p[1] * p[0].conj() * own;
@@ -216,12 +216,48 @@ pub fn test_clew(x: &[C32]) -> Option<Found> {
     })?;
     let y = &x[from..from + part];
     let look = |hz: f64| {
-        let w = filters(hz);
+        // Running sums: each filter value is then one difference.
+        let sums: Vec<Vec<C64>> = TONES[1..]
+            .iter()
+            .map(|f| {
+                let mut sum = Vec::with_capacity(part + 1);
+                let (mut s, mut p) = (C64::ZERO, C64::ONE);
+                let step = C64::cis(TAU * (MIDDLE - f - hz) / FS);
+                sum.push(s);
+                sum.extend(y.iter().map(|v| {
+                    s += C64::new(v.re.into(), v.im.into()) * p;
+                    p *= step;
+                    s
+                }));
+                sum
+            })
+            .collect();
         let mut best = (0.0f32, hz, 0usize);
         for (speed, step) in STEP.into_iter().enumerate() {
-            for at in (0..part.saturating_sub(WINDOW * step)).step_by(WINDOW * step / 2) {
-                for s in 0..6 {
-                    let v = fit(&turns(y, &w, hz, at + s * step / 6, step, WINDOW));
+            let starts = part.saturating_sub(WINDOW * step).div_ceil(WINDOW * step / 2);
+            for s in 0..6 {
+                let mut total = vec![0f32; starts];
+                for sum in &sums {
+                    let value = |k: usize| {
+                        let a = s * step / 6 + k * step;
+                        sum.get(a + LEN).map_or(C32::ZERO, |b| C32::new((b.re - sum[a].re) as f32, (b.im - sum[a].im) as f32))
+                    };
+                    let mut last = value(0);
+                    let turns: Vec<C32> = (1..=WINDOW / 2 * (starts + 1))
+                        .map(|k| {
+                            let v = value(k);
+                            let d = v * last.conj();
+                            last = v;
+                            let q = d * d;
+                            q * q / q.norm_sqr().max(1e-30)
+                        })
+                        .collect();
+                    for (m, t) in total.iter_mut().enumerate() {
+                        *t += turns[m * WINDOW / 2..][..WINDOW].iter().sum::<C32>().norm_sqr() / WINDOW as f32;
+                    }
+                }
+                for t in total {
+                    let v = (t - 15.0) / 15f32.sqrt();
                     if v > best.0 {
                         best = (v, hz, speed);
                     }
@@ -231,35 +267,28 @@ pub fn test_clew(x: &[C32]) -> Option<Found> {
         best
     };
     let steps: Vec<f64> = (-9..=9).map(|k| f64::from(k) * 25.0).collect();
-    let (sigma, hz, speed) = std::thread::scope(|s| {
-        let look = &look;
-        let jobs: Vec<_> = steps.chunks(3).map(|c| s.spawn(move || c.iter().map(|h| look(*h)).collect::<Vec<_>>())).collect();
-        jobs.into_iter().flat_map(|j| j.join().unwrap()).max_by(|a, b| a.0.total_cmp(&b.0))
-    })?;
+    let (sigma, hz, speed) = steps.iter().map(|h| look(*h)).max_by(|a, b| a.0.total_cmp(&b.0))?;
     if sigma < 12.0 {
         return None;
     }
     let step = STEP[speed];
     let baud = FS / step as f64;
     // The common turn gives the fine tuning, but a quarter turn is not known.
-    let place = |hz: f64, at: usize| {
-        let w = filters(hz);
-        (0..16)
-            .map(|s| at + s * step / 16)
-            .map(|a| (fit(&turns(x, &w, hz, a, step, WINDOW)), a))
-            .max_by(|a, b| a.0.total_cmp(&b.0))
-            .unwrap()
+    let place = |w: &[Vec<C32>], hz: f64, at: usize, places: std::ops::RangeInclusive<usize>| {
+        places.map(|s| at + s * step / 16).map(|a| (fit(&turns(x, w, hz, a, step, WINDOW)), a)).max_by(|a, b| a.0.total_cmp(&b.0)).unwrap()
     };
     let windows: Vec<usize> = (0..x.len().saturating_sub((WINDOW + 1) * step)).step_by(WINDOW * step).collect();
-    let good: Vec<usize> = windows.iter().map(|w| place(hz, *w)).filter(|p| p.0 > 8.0).map(|p| p.1).collect();
     let w = filters(hz);
+    let good: Vec<usize> = windows.iter().map(|a| place(&w, hz, *a, 0..=15)).filter(|p| p.0 > 8.0).map(|p| p.1).collect();
     let common: C32 = good.iter().flat_map(|a| turns(x, &w, hz, *a, step, WINDOW)).flatten().map(|v| -v.powi(4)).sum();
     let fine = f64::from(common.arg()) / 4.0 / TAU * baud;
     let read = |hz: f64| -> Vec<(usize, Vec<C32>, u32)> {
         let w = filters(hz);
         let mut out: Vec<(usize, Vec<C32>, u32)> = vec![];
         for a in &good {
-            let (_, a) = place(hz, *a - *a % step);
+            // A small change of the tuning moves the best place by a small step only.
+            let (from, near) = (*a - *a % step, (*a % step * 16 + step / 2) / step);
+            let (_, a) = place(&w, hz, from, near.saturating_sub(2)..=(near + 2).min(15));
             let d = turns(x, &w, hz, a, step, WINDOW);
             for k in 0..WINDOW {
                 let at = a + (k + 1) * step;
@@ -319,6 +348,7 @@ pub fn test_clew(x: &[C32]) -> Option<Found> {
         items.push(Item { t, out: if checked(*word) { Out::Data(bits(24)) } else { Out::Bits(bits(30)) } });
     }
     Some(Found {
+        map: None,
         mode: "link-11-clew",
         proved: over > 9.0 && new > 9.0 && kinds.len() >= 8 && follow < 0.5,
         quality: (ok as f32 / all.max(1) as f32).sqrt(),

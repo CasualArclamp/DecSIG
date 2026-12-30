@@ -3,18 +3,26 @@
 
 use crate::{C32, median};
 use rustfft::FftPlanner;
-use std::cell::RefCell;
 use std::f32::consts::TAU;
+use std::sync::{LazyLock, Mutex};
 
-thread_local!(static PLAN: RefCell<FftPlanner<f32>> = RefCell::new(FftPlanner::new()));
+/// One set of plans for all threads: a plan is slow to make.
+static PLAN: LazyLock<Mutex<FftPlanner<f32>>> = LazyLock::new(|| Mutex::new(FftPlanner::new()));
 
 pub fn fft(x: &mut [C32]) {
-    PLAN.with_borrow_mut(|p| p.plan_fft_forward(x.len())).process(x);
+    let plan = PLAN.lock().unwrap().plan_fft_forward(x.len());
+    plan.process(x);
+}
+
+/// Inverse, without the 1/N.
+pub fn ifft_raw(x: &mut [C32]) {
+    let plan = PLAN.lock().unwrap().plan_fft_inverse(x.len());
+    plan.process(x);
 }
 
 /// Inverse, with the 1/N.
 pub fn ifft(x: &mut [C32]) {
-    PLAN.with_borrow_mut(|p| p.plan_fft_inverse(x.len())).process(x);
+    ifft_raw(x);
     let g = 1.0 / x.len() as f32;
     x.iter_mut().for_each(|v| *v *= g);
 }

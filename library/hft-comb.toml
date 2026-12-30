@@ -1,0 +1,7 @@
+name = "HF trading link, comb idle"
+group = "Trading links"
+modulation = "Comb of tones"
+width_hz = 40000
+users = "Trading companies"
+description = "The idle signal of a data link between financial markets: equal lines with 347 Hz between them. Variants have 279 or 474 Hz. The wiki calls it the 350 Hz idle tone."
+wiki = "https://www.sigidwiki.com/wiki/HF_trading_link_'350_Hz_idle_tone'"

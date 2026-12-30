@@ -151,6 +151,7 @@ fn finish(
     let top = strong(&t.top).max(1e-9);
     let level: Vec<f32> = t.d.iter().map(|d| (d / top).clamp(-1.3, 1.3)).collect();
     Some(Found {
+        map: None,
         mode: id,
         proved: sure && good > 0.9 && filled(t, &blocks, step) > if idle { 0.97 } else { 0.85 } && (all.len() >= 8 || idle && good > 0.95),
         quality: good,
@@ -184,7 +185,20 @@ fn cycle(x: &[C32], c: &Cycle) -> Option<Found> {
         let best = (-10..=10)
             .flat_map(|s| (0..count).map(move |p| (p as f64 * width, 1.0 + f64::from(s) * 2e-4)))
             .filter_map(|(start, slow)| {
-                let b = read(start, slow);
+                // Too many wrong characters: the rest of the blocks cannot help.
+                let (turn, step) = (c.cycle * FS * slow, FS / c.baud * slow);
+                let n = ((t.d.len() as f64 - start) / turn).max(0.0) as usize + 1;
+                let most = n * c.block / 5 + 1;
+                let mut b = Vec::with_capacity(n);
+                let (mut not4, mut not3) = (0, 0);
+                for new in (0..n).filter_map(|k| block(&t, start + k as f64 * turn, step, c.block, floor)) {
+                    not4 += new.words.iter().filter(|w| w.count_ones() != 4).count();
+                    not3 += new.words.iter().filter(|w| w.count_ones() != 3).count();
+                    if not4.min(not3) > most {
+                        return None;
+                    }
+                    b.push(new);
+                }
                 let good = share(&b, 4).max(share(&b, 3));
                 // Most of the cycles from the first block to the last must have a block.
                 let turns = b.last().zip(b.first()).map_or(0.0, |(l, f)| (l.at - f.at) / (c.cycle * FS));

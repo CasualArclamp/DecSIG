@@ -1,0 +1,8 @@
+name = "JPN OFDM-30+1+2"
+group = "Military and diplomatic"
+modulation = "PSK, many carriers"
+width_hz = 2500
+baud = [50.0]
+users = "Japanese military, probable"
+description = "30 data carriers, one strong pilot at the lowest place, and two service carriers. Often near 8403.5 kHz."
+wiki = "https://www.sigidwiki.com/wiki/Japanese_OFDM-32"

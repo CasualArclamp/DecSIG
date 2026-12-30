@@ -101,6 +101,7 @@ pub fn test(x: &[C32]) -> Option<Found> {
         })
         .collect();
     Some(Found {
+        map: None,
         mode: "wefax",
         proved: q > 0.25,
         quality: (q * 1.5).min(1.0),

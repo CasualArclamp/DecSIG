@@ -1,0 +1,7 @@
+name = "Chirpsounder"
+group = "Radar and sounders"
+modulation = "Linear sweep"
+width_hz = 9000
+users = "Research and propagation services"
+description = "A sounder that goes through the full HF band at 100 kHz each second. It crosses a channel in a short time."
+wiki = "https://www.sigidwiki.com/wiki/Ionosonde"

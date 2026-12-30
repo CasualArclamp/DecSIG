@@ -4,7 +4,9 @@
 use crate::library::{Entry, entry, library};
 use crate::measure::{Measured, measure};
 use decsig_dsp::{C32, FS, lowpass, mix};
-use decsig_modes::{Found, telex};
+use decsig_modes::{Found, blind, radar, telex};
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum State {
@@ -94,10 +96,18 @@ fn part(x: &[C32], centre: f64, width: f64) -> Vec<C32> {
     lowpass(&mix(x, -centre, FS), cut, (cut * 0.3).clamp(60.0, 500.0))
 }
 
+/// The width that the test of a mode gets, for a signal of a measured width.
+fn room_for(mode: f64, measured: f64) -> f64 {
+    (measured * 1.15 + 100.0).max(mode * 1.1 + 40.0)
+}
+
+/// A part of the channel (centre and width, Hz) that is made at its first use.
+type Part = ((f64, f64), OnceLock<Vec<C32>>);
+
 /// Run one matched test at a centre.
 pub fn try_mode(x: &[C32], id: &str, centre: f64, width: f64) -> Option<Found> {
     let m = decsig_modes::mode(id)?;
-    let mut f = (m.test)(&part(x, centre, (width * 1.15 + 100.0).max(m.width * 1.1 + 40.0)))?;
+    let mut f = (m.test)(&part(x, centre, room_for(m.width, width)))?;
     f.offset_hz += centre;
     Some(f)
 }
@@ -119,32 +129,72 @@ pub fn identify_in(x: &[C32], hints: &[f64], room: Option<f64>) -> Report {
             centres.push(*h);
         }
     }
-    let mut tests: Vec<(&'static str, Option<Found>)> = std::thread::scope(|s| {
-        let jobs: Vec<_> = decsig_modes::all()
-            .iter()
-            .filter(|m| !telex::IDS.contains(&m.id))
-            .map(|m| {
-                let (measured, centres) = (&measured, &centres);
-                let job = s.spawn(move || {
-                    // Only the wide modes need more than one centre: the others search for it.
-                    let n = match m.width {
-                        // DRM fills the channel.
-                        w if w > 6000.0 => 1,
-                        // The parallel modes search the full channel.
-                        w if w > 3000.0 => centres.len().min(2),
-                        w if w > 1000.0 => centres.len(),
-                        _ => 1,
-                    };
-                    centres[..n]
-                        .iter()
-                        .filter_map(|c| try_mode(x, m.id, *c, measured.width_hz))
-                        .max_by(|a, b| (a.proved, a.quality).partial_cmp(&(b.proved, b.quality)).unwrap())
-                });
-                (m.id, job)
-            })
-            .collect();
-        jobs.into_iter().map(|(id, j)| (id, j.join().unwrap_or(None).filter(|f| fits(id, f)))).collect()
+    let modes: Vec<_> = decsig_modes::all().iter().filter(|m| !telex::IDS.contains(&m.id) && !radar::IDS.contains(&m.id)).collect();
+    // Many modes use the same part of the channel, so each part is made one time.
+    let mut parts: Vec<Part> = vec![];
+    let mut jobs = vec![];
+    for (i, m) in modes.iter().enumerate() {
+        // Only the wide modes need more than one centre: the others search for it.
+        let n = match m.width {
+            // DRM fills the channel.
+            w if w > 6000.0 => 1,
+            // The parallel modes search the full channel.
+            w if w > 3000.0 => centres.len().min(2),
+            w if w > 1000.0 => centres.len(),
+            _ => 1,
+        };
+        for c in &centres[..n] {
+            let key = (*c, room_for(m.width, measured.width_hz));
+            let k = parts.iter().position(|p| p.0 == key).unwrap_or_else(|| {
+                parts.push((key, OnceLock::new()));
+                parts.len() - 1
+            });
+            jobs.push((i, k));
+        }
+    }
+    // A small number of threads: the other programs and the window need the processor too.
+    let next = AtomicUsize::new(0);
+    let times = std::env::var("DECSIG_TIME").is_ok();
+    let threads = std::thread::available_parallelism().map_or(2, |n| n.get() / 2).clamp(1, 6);
+    let mut results: Vec<(usize, Found)> = std::thread::scope(|s| {
+        let work = || {
+            let mut v = vec![];
+            while let Some(&(i, k)) = jobs.get(next.fetch_add(1, Ordering::Relaxed)) {
+                let ((c, w), y) = &parts[k];
+                let y = y.get_or_init(|| part(x, *c, *w));
+                // A fault in one test must not stop the others.
+                let clock = std::time::Instant::now();
+                let found = std::panic::catch_unwind(|| (modes[i].test)(y));
+                if times {
+                    eprintln!("time {:.0} ms {}", clock.elapsed().as_secs_f64() * 1000.0, modes[i].id);
+                }
+                if let Ok(Some(mut f)) = found {
+                    f.offset_hz += c;
+                    v.push((i, f));
+                }
+            }
+            v
+        };
+        let all: Vec<_> = (0..threads).map(|_| s.spawn(work)).collect();
+        all.into_iter().flat_map(|t| t.join().unwrap_or_default()).collect()
     });
+    let mut tests: Vec<(&'static str, Option<Found>)> = modes
+        .iter()
+        .enumerate()
+        .map(|(i, m)| {
+            let best = results.extract_if(.., |r| r.0 == i).map(|r| r.1).max_by(|a, b| {
+                let key = |f: &Found| (f.proved, f.quality, -f.offset_hz.abs());
+                key(a).partial_cmp(&key(b)).unwrap_or(std::cmp::Ordering::Equal)
+            });
+            (m.id, best.filter(|f| fits(m.id, f)))
+        })
+        .collect();
+    // One reader serves all radars.
+    if tests.iter().all(|t| t.1.as_ref().is_none_or(|f| !f.proved))
+        && let Some(f) = radar::read(x)
+    {
+        tests.push((f.mode, Some(f)));
+    }
     // One reader serves all teleprinter systems, and also a signal without a name.
     let mut reader = None;
     if tests.iter().all(|t| t.1.as_ref().is_none_or(|f| !f.proved)) {
@@ -153,7 +203,7 @@ pub fn identify_in(x: &[C32], hints: &[f64], room: Option<f64>) -> Report {
             tests.push((f.mode, Some(f)));
         }
     }
-    let testable = |id: &str| tests.iter().any(|t| t.0 == id) || telex::IDS.contains(&id);
+    let testable = |id: &str| tests.iter().any(|t| t.0 == id) || telex::IDS.contains(&id) || radar::IDS.contains(&id);
     let mut candidates: Vec<(Candidate, Option<Found>)> = library()
         .iter()
         .map(|e| {
@@ -189,9 +239,47 @@ pub fn identify_in(x: &[C32], hints: &[f64], room: Option<f64>) -> Report {
     let mut found = candidates.first_mut().and_then(|c| c.1.take());
     // A signal without a name can still give its bits.
     if state == State::Unknown {
-        found = reader;
+        // A clear phase-shift signal is not an FSK signal.
+        let psk = blind::read(x, FS, measured.centre_hz, measured.width_hz);
+        found = match (psk, reader) {
+            (Some(p), Some(f)) if f.quality > 0.95 && p.quality < 0.6 => Some(f),
+            (None, f) => f,
+            (p, _) => p,
+        };
     }
     Report { state, candidates: candidates.into_iter().map(|c| c.0).collect(), measured, found }
+}
+
+/// A signal that is wider than a channel, at the rate of the source. Only the blind reader
+/// can read it.
+pub fn identify_wide(x: &[C32], rate: f64, centre: f64, width: f64) -> Option<Report> {
+    let mut f = blind::read(x, rate, centre, width)?;
+    let near = |b: f64| (f.baud / b - 1.0).abs() < 2e-4;
+    let known = f.detail.starts_with("OQPSK") && (near(48e3) || near(24e3) || near(12e3));
+    let y = decsig_dsp::channel(x, rate, f.offset_hz, CHANNEL);
+    let mut measured = measure(&y);
+    (measured.centre_hz, measured.width_hz) = (0.0, width);
+    // The lags of the full signal, in the steps of the 12 kHz view.
+    let part = &x[x.len().saturating_sub((rate * 2.0) as usize)..];
+    let new = (width * 1.6).min(rate);
+    let z = decsig_dsp::resample(&mix(part, -centre, rate), rate, new, width * 0.6, width * 0.2);
+    let n = measured.acf.len();
+    let a = decsig_dsp::spec::acf(&z, (n as f64 / FS * new) as usize);
+    measured.acf.fill(0.0);
+    for (i, v) in a.iter().enumerate() {
+        let k = (i as f64 / new * FS) as usize;
+        if k < n {
+            measured.acf[k] = measured.acf[k].max(*v);
+        }
+    }
+    f.offset_hz = 0.0;
+    let mut candidates = vec![];
+    if known && let Some(e) = entry("hft-ull") {
+        (f.mode, f.proved) = ("hft-ull", true);
+        candidates.push(Candidate { entry: e, score: 0.95, state: State::Proved, why: f.why.clone() });
+    }
+    let state = if known { State::Proved } else { State::Unknown };
+    Some(Report { state, candidates, measured, found: Some(f) })
 }
 
 /// The usual width of a channel, and the width for a broadcast signal, Hz.

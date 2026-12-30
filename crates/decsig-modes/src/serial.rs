@@ -287,7 +287,8 @@ impl Bank {
     fn over(y: Vec<C32>, baud: f64, len: usize) -> Self {
         let mut energy = vec![0.0; y.len() + 1];
         y.iter().enumerate().for_each(|(i, v)| energy[i + 1] = energy[i] + f64::from(v.norm_sqr()));
-        let n = spec::fast_len(y.len() + 2 * len);
+        // Short parts stay in the fast memory of the processor.
+        let n = (16 * len).next_power_of_two().max(1024);
         Self { y, baud, energy, n }
     }
 
@@ -315,21 +316,46 @@ impl Bank {
     /// Correlation with each sequence at one tuning. The square of a value is 1 for a
     /// perfect match.
     pub fn at(&self, seqs: &[(usize, Vec<C32>)], hz: f64) -> Vec<Vec<C32>> {
-        let mut f = mix(&self.y, -hz, 2.0 * self.baud);
-        f.resize(self.n, C32::ZERO);
-        spec::fft(&mut f);
-        let mean = self.energy[self.y.len()] / self.y.len() as f64;
+        let y = mix(&self.y, -hz, 2.0 * self.baud);
+        let mean = self.energy[y.len()] / y.len() as f64;
+        let longest = seqs.iter().map(|s| 2 * s.0).max().unwrap_or(0);
+        let hop = self.n - longest;
+        let blocks: Vec<Vec<C32>> = (0..y.len())
+            .step_by(hop)
+            .map(|a| {
+                let mut f = vec![C32::ZERO; self.n];
+                let part = &y[a..(a + self.n).min(y.len())];
+                f[..part.len()].copy_from_slice(part);
+                spec::fft(&mut f);
+                f
+            })
+            .collect();
+        // The level of the signal, one time for each length.
+        let mut levels: Vec<(usize, Vec<f32>)> = vec![];
+        for (len, _) in seqs {
+            if levels.iter().all(|l| l.0 != *len) {
+                let least = mean * *len as f64 * 0.05;
+                let v = self.energy.windows(2 * len + 1).take(y.len().saturating_sub(2 * len));
+                let gain = 1.0 / self.n as f64;
+                levels.push((
+                    *len,
+                    v.map(|w| (gain / (((w[2 * len] - w[0]) / 2.0).max(least) * *len as f64).sqrt().max(1e-10)) as f32).collect(),
+                ));
+            }
+        }
+        let mut b = vec![C32::ZERO; self.n];
         seqs.iter()
             .map(|(len, s)| {
-                let mut b: Vec<C32> = f.iter().zip(s).map(|(a, s)| a * s.conj()).collect();
-                spec::ifft(&mut b);
-                let end = self.y.len().saturating_sub(2 * len);
-                b.truncate(end);
-                for (i, v) in b.iter_mut().enumerate() {
-                    let en = ((self.energy[i + 2 * len] - self.energy[i]) / 2.0).max(mean * *len as f64 * 0.05);
-                    *v /= (en * *len as f64).sqrt().max(1e-10) as f32;
+                let level = &levels.iter().find(|l| l.0 == *len).unwrap().1;
+                let mut out = Vec::with_capacity(level.len() + hop);
+                for f in &blocks {
+                    b.iter_mut().zip(f).zip(s).for_each(|((b, a), s)| *b = a * s.conj());
+                    spec::ifft_raw(&mut b);
+                    out.extend_from_slice(&b[..hop]);
                 }
-                b
+                out.truncate(level.len());
+                out.iter_mut().zip(level).for_each(|(v, l)| *v *= l);
+                out
             })
             .collect()
     }

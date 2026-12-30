@@ -1,0 +1,9 @@
+name = "CLOVER-2000"
+group = "Data"
+modulation = "PSK, tone pulses"
+width_hz = 2000
+baud = [62.5]
+frame_ms = 16.0
+users = "HAL Communications modems"
+description = "Eight tones, 250 Hz apart, send smooth 2 ms pulses one after the other."
+wiki = "https://www.sigidwiki.com/wiki/CLOVER_2000"

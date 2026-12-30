@@ -1,0 +1,7 @@
+name = "ROTHR"
+group = "Radar and sounders"
+modulation = "FMCW"
+width_hz = 8200
+users = "US military"
+description = "Over-the-horizon radar with sweeps of 8 kHz, 26, 31 or 42 each second. The rate changes between bursts."
+wiki = "https://www.sigidwiki.com/wiki/Relocatable_Over-the-Horizon_Radar_(ROTHR)"

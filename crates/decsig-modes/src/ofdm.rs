@@ -1,6 +1,6 @@
 // made by CasualArclamp
-//! The Russian modems that send many carriers with a guard time: CIS-20, CIS-45, CIS-60,
-//! CIS-93, CIS-112, CIS-128 and OFDM-121. A part of each symbol comes two times. The delay between
+//! The modems that send many carriers with a guard time: CIS-20, CIS-45, CIS-60, CIS-93,
+//! CIS-112, CIS-128, OFDM-121, the Chinese 30-tone modem, SkyOFDM and the Japanese 30+1+2. A part of each symbol comes two times. The delay between
 //! the two copies and the rate of the symbols name the modem. The values are from the
 //! Signal Identification Wiki and from measurements on its recordings.
 
@@ -19,7 +19,7 @@ struct Kind {
     phases: usize,
 }
 
-const KINDS: [Kind; 8] = [
+const KINDS: [Kind; 12] = [
     Kind { id: "cis-20", tones: 20, spacing: 120.0, bauds: &[75.0], phases: 4 },
     Kind { id: "cis-45", tones: 45, spacing: 62.5, bauds: &[40.0, 100.0 / 3.0], phases: 2 },
     Kind { id: "cis-60", tones: 60, spacing: 400.0 / 9.0, bauds: &[320.0 / 9.0], phases: 8 },
@@ -29,6 +29,13 @@ const KINDS: [Kind; 8] = [
     Kind { id: "cis-ofdm-121", tones: 121, spacing: 25.0, bauds: &[64.0 / 3.0], phases: 4 },
     // One place in the middle has no carrier.
     Kind { id: "cis-16", tones: 17, spacing: 150.0, bauds: &[74.66], phases: 2 },
+    Kind { id: "chn-ofdm-30", tones: 30, spacing: 75.0, bauds: &[60.0], phases: 2 },
+    // The recording has 62.64 Bd. A public analysis gives 64 Bd.
+    Kind { id: "skyofdm", tones: 28, spacing: 86.2, bauds: &[62.64, 64.0], phases: 0 },
+    Kind { id: "skyofdm", tones: 22, spacing: 86.2, bauds: &[62.64, 64.0], phases: 0 },
+    // From a public analysis: "about 71 Hz" and 50 Bd. No recording was available, so this
+    // name is never sure.
+    Kind { id: "jpn-ofdm-30", tones: 30, spacing: 500.0 / 7.0, bauds: &[50.0], phases: 4 },
 ];
 
 fn turn(cycles: f64) -> C32 {
@@ -87,7 +94,8 @@ fn fold(z: &[C32], symbol: f64, guard: f64) -> Fit {
 
 fn find(x: &[C32], k: &Kind) -> Option<Found> {
     let delay = (FS / k.spacing).round() as usize;
-    let part = (6.0 * FS) as usize;
+    // The Chinese modem sends short bursts.
+    let part = (if k.id == "chn-ofdm-30" { 2.0 } else { 6.0 } * FS) as usize;
     if x.len() < 2 * delay + 24_000 {
         return None;
     }
@@ -249,6 +257,14 @@ fn find(x: &[C32], k: &Kind) -> Option<Found> {
     let gap = |i: usize| (power[first + i] < 0.1 * inside) == (i == 7);
     let sixteen = k.id == "cis-16";
     let sure = if sixteen { fit.sigma > 10.0 && rule > 0.65 && (0..17).all(gap) } else { sure };
+    // The SkyOFDM values come from one recording, so its limit is higher.
+    let sure = sure && k.id != "jpn-ofdm-30" && (k.id != "skyofdm" || fit.sigma > 30.0);
+    if std::env::var("DECSIG_OFDM").is_ok() {
+        eprintln!(
+            "{} {}: sigma {:.1} others {others:.1} contrast {:.1} on {on} outside {outside} rule {rule:.2}",
+            k.id, k.tones, fit.sigma, fit.contrast
+        );
+    }
     if sixteen && !sure {
         return None;
     }
@@ -256,6 +272,7 @@ fn find(x: &[C32], k: &Kind) -> Option<Found> {
         return None;
     }
     Some(Found {
+        map: None,
         mode: k.id,
         proved: sure,
         quality: fit.sigma / (fit.sigma + 8.0) * on as f32 / k.tones as f32,
@@ -319,7 +336,12 @@ macro_rules! kinds {
         }
     )* };
 }
-kinds! { 0 cis20 test_20  1 cis45 test_45  2 cis60 test_60  3 cis93 test_93  4 cis112 test_112  5 cis128 test_128  6 ofdm121 test_121  7 cis16 test_16 }
+kinds! { 0 cis20 test_20  1 cis45 test_45  2 cis60 test_60  3 cis93 test_93  4 cis112 test_112  5 cis128 test_128  6 ofdm121 test_121  7 cis16 test_16  8 chn30 test_chn30  9 sky28 sky_28  10 sky22 sky_22  11 jpn30 test_jpn30 }
+
+pub fn test_sky(x: &[C32]) -> Option<Found> {
+    let (a, b) = (sky_28(x), sky_22(x));
+    if b.as_ref().is_some_and(|b| b.proved && !a.as_ref().is_some_and(|a| a.proved)) { b } else { a.or(b) }
+}
 
 #[cfg(test)]
 mod tests {
@@ -328,7 +350,8 @@ mod tests {
 
     #[test]
     fn finds_only_its_own_signal() {
-        for (i, a) in KINDS.iter().enumerate() {
+        // The Japanese mode has no proof.
+        for (i, a) in KINDS.iter().enumerate().take(11) {
             let x = make(a, &mut Rng::new(i as u64 + 1), 9.0);
             let y = chan::pass(&x, &chan::model("awgn").unwrap(), 15.0, 9.0, 5);
             for b in &KINDS {

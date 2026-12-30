@@ -1,0 +1,8 @@
+name = "29B6 Kontayner radar"
+group = "Radar and sounders"
+modulation = "FM on pulse"
+width_hz = 14000
+frame_ms = 25
+users = "Russian military"
+description = "Over-the-horizon radar with 40 short pulses each second, 50 in old recordings. Its sounder sends 10."
+wiki = "https://www.sigidwiki.com/wiki/29B6_'Kontayner'_OTH_Radar"

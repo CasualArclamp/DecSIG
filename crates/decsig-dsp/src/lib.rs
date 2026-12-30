@@ -84,6 +84,48 @@ fn window(u: f64) -> f64 {
 
 const PHASES: usize = 256;
 
+/// The values of a filter with the end at `fc` (cycles a sample), `late` samples late.
+fn taps_at(row: &mut [f32], fc: f64, late: f64) {
+    let half = (row.len() / 2) as f64;
+    let mut sum = 0.0;
+    for (i, c) in row.iter_mut().enumerate() {
+        let t = i as f64 - (half - 1.0) - late;
+        let s = if t.abs() < 1e-9 { 2.0 * fc } else { (TAU * fc * t).sin() / (PI * t) };
+        let v = s * window(t / half);
+        *c = v as f32;
+        sum += v;
+    }
+    row.iter_mut().for_each(|c| *c /= sum as f32);
+}
+
+/// The sum of the products of two complex series.
+pub fn dot_c(x: &[C32], w: &[C32]) -> C32 {
+    let (mut re, mut im) = ([0f32; 8], [0f32; 8]);
+    let (a, b) = (x.chunks_exact(8), w.chunks_exact(8));
+    let rest: C32 = a.remainder().iter().zip(b.remainder()).map(|(x, w)| x * w).sum();
+    for (x, w) in a.zip(b) {
+        for k in 0..8 {
+            re[k] += x[k].re * w[k].re - x[k].im * w[k].im;
+            im[k] += x[k].re * w[k].im + x[k].im * w[k].re;
+        }
+    }
+    rest + C32::new(re.iter().sum(), im.iter().sum())
+}
+
+/// The sum of the products, in eight parts so that the processor does them together.
+fn dot(x: &[C32], h: &[f32]) -> C32 {
+    let (mut re, mut im) = ([0f32; 8], [0f32; 8]);
+    let (a, b) = (x.chunks_exact(8), h.chunks_exact(8));
+    let rest: C32 = a.remainder().iter().zip(b.remainder()).map(|(x, h)| x * h).sum();
+    for (x, h) in a.zip(b) {
+        for k in 0..8 {
+            re[k] += x[k].re * h[k];
+            im[k] += x[k].im * h[k];
+        }
+    }
+    rest + C32::new(re.iter().sum(), im.iter().sum())
+}
+
 /// Change the sample rate and keep only the band of ±`cut` Hz. The filter falls
 /// from `cut` to `cut + trans`.
 pub struct Resampler {
@@ -101,17 +143,10 @@ impl Resampler {
         let half = ((2.0 * from / trans).ceil() as usize).max(4);
         let taps = 2 * half;
         let mut table = vec![0f32; (PHASES + 1) * taps];
-        for p in 0..=PHASES {
-            let row = &mut table[p * taps..(p + 1) * taps];
-            let mut sum = 0.0;
-            for (i, c) in row.iter_mut().enumerate() {
-                let t = i as f64 - (half as f64 - 1.0) - p as f64 / PHASES as f64;
-                let s = if t.abs() < 1e-9 { 2.0 * fc } else { (TAU * fc * t).sin() / (PI * t) };
-                let v = s * window(t / half as f64);
-                *c = v as f32;
-                sum += v;
-            }
-            row.iter_mut().for_each(|c| *c /= sum as f32);
+        // A step of one whole number needs only the first row.
+        let whole = (from / to).fract() == 0.0;
+        for p in 0..if whole { 1 } else { PHASES + 1 } {
+            taps_at(&mut table[p * taps..(p + 1) * taps], fc, p as f64 / PHASES as f64);
         }
         // Half a filter of silence first: output sample 0 is at input sample 0.
         Self { step: from / to, half, table, buf: vec![C32::ZERO; half - 1], pos: (half - 1) as f64 }
@@ -128,7 +163,7 @@ impl Resampler {
             let p = ((self.pos - i as f64) * PHASES as f64).round() as usize;
             let row = &self.table[p * taps..(p + 1) * taps];
             let seg = &self.buf[i + 1 - self.half..=i + self.half];
-            out.push(seg.iter().zip(row).map(|(s, c)| s * c).sum());
+            out.push(dot(seg, row));
             self.pos += self.step;
         }
         let drop = (self.pos as usize).saturating_sub(self.half - 1).min(self.buf.len());
@@ -148,7 +183,33 @@ pub fn resample(x: &[C32], from: f64, to: f64, cut: f64, trans: f64) -> Vec<C32>
 
 /// Keep ±`cut` Hz of a signal at [`FS`]; no delay.
 pub fn lowpass(x: &[C32], cut: f64, trans: f64) -> Vec<C32> {
-    if cut + trans >= FS / 2.0 { x.to_vec() } else { resample(x, FS, FS, cut, trans) }
+    if cut + trans >= FS / 2.0 {
+        return x.to_vec();
+    }
+    let half = ((2.0 * FS / trans).ceil() as usize).max(4);
+    let mut h = vec![0f32; 2 * half];
+    taps_at(&mut h, (cut + trans / 2.0) / FS, 0.0);
+    // The product of the spectra is much quicker than the sum of the products.
+    let n = (h.len() * 4).next_power_of_two().max(1024);
+    let hop = n - h.len();
+    let gain = 1.0 / n as f32;
+    let mut f: Vec<C32> = h.iter().map(|v| C32::new(v * gain, 0.0)).collect();
+    f.resize(n, C32::ZERO);
+    spec::fft(&mut f);
+    let mut out = vec![C32::ZERO; x.len() + n];
+    let mut s = vec![C32::ZERO; n];
+    for (k, part) in x.chunks(hop).enumerate() {
+        s[..part.len()].copy_from_slice(part);
+        s[part.len()..].fill(C32::ZERO);
+        spec::fft(&mut s);
+        s.iter_mut().zip(&f).for_each(|(s, f)| *s *= f);
+        spec::ifft_raw(&mut s);
+        out[k * hop..].iter_mut().zip(&s).for_each(|(o, s)| *o += s);
+    }
+    // The largest value of the filter is at `half` - 1.
+    out.drain(..half - 1);
+    out.truncate(x.len());
+    out
 }
 
 /// A signal at `centre` Hz of a wider recording, `width` Hz wide, moved to 0 Hz at [`FS`].
@@ -227,6 +288,18 @@ pub fn median(v: &mut [f32]) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_quick_filter_is_equal_to_the_slow_one() {
+        let mut r = Rng::new(5);
+        for (n, cut, trans) in [(30_000, 800.0, 60.0), (5000, 2500.0, 400.0), (300, 200.0, 60.0), (0, 200.0, 60.0)] {
+            let x: Vec<C32> = (0..n).map(|_| r.gauss()).collect();
+            let (a, b) = (lowpass(&x, cut, trans), resample(&x, FS, FS, cut, trans));
+            assert_eq!(a.len(), b.len());
+            let worst = a.iter().zip(&b).map(|(a, b)| (a - b).norm()).fold(0.0, f32::max);
+            assert!(worst < 2e-5, "{n} {cut} {trans}: {worst}");
+        }
+    }
 
     #[test]
     fn resampler_keeps_a_tone_and_its_time() {

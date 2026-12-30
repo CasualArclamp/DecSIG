@@ -142,6 +142,7 @@ pub fn test(x: &[C32]) -> Option<Found> {
     let level = tone_level(x, off, 1750.0, BAUD);
     let first = (keep[0].at + SPS / 2) as f64;
     Some(Found {
+        map: None,
         mode: "ale-2g",
         proved: chained >= 2,
         quality: (keep.len() as f32 / slots as f32).min(1.0),

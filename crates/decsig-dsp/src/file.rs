@@ -38,6 +38,7 @@ pub fn read(path: &Path, kind: Kind) -> Result<Recording, String> {
     let mut format = symphonia::default::get_probe().format(&hint, mss, &Default::default(), &Default::default()).map_err(err)?.format;
     let track = format.default_track().ok_or("the file has no sound")?;
     let id = track.id;
+    let eight = track.codec_params.codec == symphonia::core::codecs::CODEC_TYPE_PCM_U8;
     let mut dec = symphonia::default::get_codecs().make(&track.codec_params, &DecoderOptions::default()).map_err(err)?;
     let (mut data, mut rate, mut ch) = (Vec::<f32>::new(), 0u32, 1usize);
     while let Ok(p) = format.next_packet() {
@@ -55,6 +56,10 @@ pub fn read(path: &Path, kind: Kind) -> Result<Recording, String> {
             Err(Error::DecodeError(_)) => {}
             Err(e) => return Err(err(e)),
         }
+    }
+    // The middle of 8 bits is 127.5, and not 128. Weak recordings need this half step.
+    if eight {
+        data.iter_mut().for_each(|v| *v += 1.0 / 256.0);
     }
     if data.is_empty() || rate == 0 {
         return Err(format!("{}: no samples", path.display()));

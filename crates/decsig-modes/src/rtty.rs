@@ -139,6 +139,7 @@ pub fn test(x: &[C32]) -> Option<Found> {
                 best = Some((
                     score,
                     Found {
+                        map: None,
                         mode: "rtty",
                         proved: (share > 0.92 || share > 0.8 && chain > 0.55) && r.good >= 25 && kinds >= 6 && varied,
                         quality: share,

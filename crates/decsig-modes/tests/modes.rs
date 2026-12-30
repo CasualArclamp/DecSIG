@@ -4,8 +4,8 @@
 use decsig_dsp::{Rng, chan};
 use decsig_modes::all;
 
-/// These have no known frame, so the speed and the shift make them "probable" at most.
-const NO_PROOF: [&str; 2] = ["cis-40-5", "cis-81-81"];
+/// These have no known frame, or no recording was available: "probable" at most.
+const NO_PROOF: [&str; 5] = ["cis-40-5", "cis-81-81", "jorn", "sunflower", "jpn-ofdm-30"];
 
 #[test]
 fn each_mode_proves_its_own_signal() {

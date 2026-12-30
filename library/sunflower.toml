@@ -1,0 +1,7 @@
+name = "Podsolnukh (Sunflower) radar"
+group = "Radar and sounders"
+modulation = "FMCW"
+width_hz = 50000
+users = "Russian military"
+description = "Coastal surface-wave radar with about 43 sweeps each second, 50 kHz wide."
+wiki = "https://www.sigidwiki.com/wiki/Podsolnukh_'Sunflower'_Radar"

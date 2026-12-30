@@ -166,6 +166,7 @@ fn find(x: &[C32], k: &Kind) -> Option<Found> {
         }
     }
     Some(Found {
+        map: None,
         mode: k.id,
         proved,
         quality: if proved { 0.8 + 0.2 * fit as f32 } else { 0.7 * fit as f32 },

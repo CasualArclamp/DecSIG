@@ -1,0 +1,7 @@
+name = "JORN"
+group = "Radar and sounders"
+modulation = "FMCW"
+width_hz = 10000
+users = "Australian military"
+description = "Over-the-horizon radar with bursts of upward sweeps. The rate and the width change from burst to burst."
+wiki = "https://www.sigidwiki.com/wiki/Jindalee_Operational_Radar_Network_(JORN)"

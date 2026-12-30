@@ -1,0 +1,7 @@
+name = "Radar, FMCW"
+group = "Radar and sounders"
+modulation = "FMCW"
+width_hz = 10000
+users = "Not known"
+description = "A radar with linear sweeps. Its rate and width agree with no radar in the library."
+wiki = "https://www.sigidwiki.com/wiki/OTH_Radar"

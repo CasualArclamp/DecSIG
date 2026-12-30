@@ -4,7 +4,7 @@
 //! All times are seconds since the start of the source.
 
 use crate::card::{Card, Feed};
-use crate::identify::{AUDIO_CENTRES, BROADCAST, CHANNEL, Report, State, identify_in, is_wide, try_mode};
+use crate::identify::{AUDIO_CENTRES, BROADCAST, CHANNEL, Report, State, identify_in, identify_wide, is_wide, try_mode};
 use crate::measure::{band, measure};
 use crate::monitor::Band;
 use decdrm_kiwi::{KiwiAddress, KiwiConfig, KiwiState, KiwiStream};
@@ -455,6 +455,28 @@ struct Look {
 }
 
 fn look(x: &[C32], rate: f64, iq: bool, tune: Tune, wide: bool, keep: Option<f64>) -> Look {
+    // A signal that is wider than a channel, for example a trading link.
+    if rate > 20_000.0 {
+        let part = &x[x.len().saturating_sub((rate * 1.5) as usize)..];
+        let n = ((rate / 50.0) as usize).max(64);
+        let bin = rate / n as f64;
+        let (c, w) = if tune.auto {
+            band(&spec::psd(part, n), bin)
+                .map_or((0.0, 0.0), |(a, b, _)| (((a + b) as f64 / 2.0 - (n / 2) as f64) * bin, (b - a + 1) as f64 * bin))
+        } else {
+            (tune.centre, tune.width)
+        };
+        if w > 11_000.0
+            && let Some(mut report) = identify_wide(part, rate, c, w)
+        {
+            let late = (x.len() - part.len()) as f64 / rate;
+            if let Some(f) = &mut report.found {
+                f.points.iter_mut().for_each(|p| p.t += late);
+                f.items.iter_mut().for_each(|i| i.t += late);
+            }
+            return Look { report, centre: c, width: w };
+        }
+    }
     let centre = match (keep, tune.auto) {
         (Some(c), true) => c,
         (_, false) => tune.centre,
@@ -496,6 +518,8 @@ fn analyse(s: &Shared) {
     let mut begin = 0.0f64;
     let mut wide = false;
     let mut age = 0;
+    // Looks with no name and no output.
+    let mut nothing = 0;
     while !s.stop.load(Ordering::Relaxed) {
         let (tune, new) = *s.tune.lock().unwrap();
         let (now, rate, iq, ended, cut) = {
@@ -609,10 +633,18 @@ fn analyse(s: &Shared) {
             // The new part first: old noise must not hide a new signal.
             let (x, t0) = part(newest);
             let l = look(&x, rate, iq, tune, false, None);
-            if l.report.state == State::Proved {
+            // The wide reader has no lock, so its name can be on show already.
+            let known = l.report.found.as_ref().is_some_and(|f| sent.mode.as_deref() == Some(f.mode));
+            if l.report.state == State::Proved && !known {
                 name_only = true;
                 result = Some((l, t0));
             }
+        }
+        // Nothing has a name: the new part gets a look each second, the full time less often.
+        if result.is_none() && lock.is_none() && !changed && !ended && !wide && nothing > 1 && nothing % 3 != 0 {
+            nothing += 1;
+            s.view.lock().unwrap().looked = now;
+            continue;
         }
         // One weak look does not remove a proved name.
         if result.is_none() && lock.as_ref().is_some_and(|l| now - l.end < pause(&l.mode)) {
@@ -624,6 +656,7 @@ fn analyse(s: &Shared) {
             (look(&x, rate, iq, tune, wide, lock.as_ref().map(|l| l.centre)), t0)
         });
         age += 1;
+        nothing = if r.found.is_none() && r.state == State::Unknown && !name_only { nothing + 1 } else { 0 };
         // DRM keeps the wide channel. Each other wide signal gets one look with it.
         let drm = r.found.as_ref().is_some_and(|f| f.mode == "drm");
         wide = tune.auto && (drm || !wide && is_wide(&r));
@@ -643,7 +676,8 @@ fn analyse(s: &Shared) {
         let end = t0 + last_sign(&r);
         lock = None;
         if let Some(f) = &mut r.found {
-            if f.proved {
+            // The wide reader has no test for a channel.
+            if f.proved && f.mode != "hft-ull" {
                 let offset = f.offset_hz;
                 lock = Some(Lock { mode: f.mode.to_string(), centre, offset, end: if name_only { now } else { end }, since: t0 });
             }
