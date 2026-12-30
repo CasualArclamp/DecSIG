@@ -1,0 +1,9 @@
+name = "FEC-A"
+group = "Military and diplomatic"
+modulation = "FSK"
+width_hz = 900
+baud = [96.0, 144.0, 192.0]
+shift_hz = [400.0, 850.0]
+users = "Diplomatic services and news agencies"
+description = "One-way teleprinter link with a convolutional code."
+wiki = "https://www.sigidwiki.com/wiki/FEC-A"

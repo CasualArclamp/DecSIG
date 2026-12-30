@@ -1,0 +1,9 @@
+name = "Datawell Buoy HF Link"
+group = "Marine, aero, weather"
+modulation = "FSK"
+width_hz = 350
+baud = [81.92]
+shift_hz = [135.0, 230.0]
+users = "Wave buoys"
+description = "A buoy sends the height and the direction of the waves."
+wiki = "https://www.sigidwiki.com/wiki/Datawell_Buoy_HF_Link"

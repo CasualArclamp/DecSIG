@@ -1,0 +1,9 @@
+name = "STANAG 4481 FSK"
+group = "Military and diplomatic"
+modulation = "FSK"
+width_hz = 1000
+baud = [75.0]
+shift_hz = [850.0]
+users = "NATO navies"
+description = "Encrypted broadcast to ships."
+wiki = "https://www.sigidwiki.com/wiki/STANAG_4481"

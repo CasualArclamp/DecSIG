@@ -30,6 +30,11 @@ const QUIET: f64 = 1.2;
 /// the newest part when nothing is proved.
 const NEXT: f64 = 1.2;
 const NEWEST: f64 = 4.0;
+/// The end of a line of one channel ("A: ... end"), when its start was before the window.
+fn rest(l: &str) -> Option<&str> {
+    l.split_once(": ... ").map(|v| v.1)
+}
+
 /// A window starts at a multiple of this, so that fax lines keep their place.
 const GRID: f64 = 2.0;
 pub const ROWS_PER_SECOND: f64 = 30.0;
@@ -611,7 +616,10 @@ fn analyse(s: &Shared) {
                     let t = i.t + t0;
                     let new = match &i.out {
                         Out::Line(l) => {
-                            let old = sent.lines.iter().any(|o| (o.0 - t).abs() < 1.5 && o.1 == *l);
+                            let old = sent
+                                .lines
+                                .iter()
+                                .any(|o| (o.0 - t).abs() < 1.5 && (o.1 == *l || rest(l).is_some_and(|r| o.1.ends_with(r))));
                             if !old {
                                 sent.lines.push((t, l.clone()));
                             }

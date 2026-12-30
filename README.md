@@ -9,7 +9,8 @@ shows its symbols at 60 Hz and decodes it.
 Modes: CW, RTTY, PSK31, FT8, SITOR-B, DSC, 2G ALE, HFDL, STANAG 4285,
 STANAG 4415, STANAG 4529, STANAG 4539, MIL-STD-188-110 (serial, 16-tone and
 39-tone), CIS-12, CIS-1200, CIS-3000, 3G ALE, Link-11 (CLEW and SLEW), DRM and
-WEFAX. DecSIG also gives the baud, the shift and the bits of an unknown two-tone FSK
+WEFAX. FSK teleprinter modes: ARQ-E, ARQ-E3, ARQ-N, ARQ-M2, ARQ-M4, POL-ARQ, SI-FEC,
+CIS-50-50 and asynchronous links. DecSIG also gives the baud, the shift and the bits of an unknown two-tone FSK
 signal.
 
 ## Use
@@ -27,6 +28,7 @@ cargo run --release -p decsig-cli -- identify recording.mp3
 - Select a code in the DECODER panel to read raw bits: ASCII, ITA1, ITA2, MTK-2,
   CCIR 476, hex or binary. "Auto" finds the correct code, start bit, bit order and
   polarity. "Find strings" lists each readable string.
+- "Auto" also unpacks e-mails that an HF mail link sends as gzip data.
 - The dashed lines show where the frame and the baud of the named mode must be.
 
 ## Documents

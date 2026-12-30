@@ -1,0 +1,7 @@
+name = "Asynchronous FSK"
+group = "Military and diplomatic"
+modulation = "FSK"
+width_hz = 800
+users = "Many data links"
+description = "Characters with a start bit and a stop bit. The user of the link is not known from the signal."
+wiki = "https://www.sigidwiki.com/wiki/Category:FSK"

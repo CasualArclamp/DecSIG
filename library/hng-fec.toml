@@ -1,0 +1,9 @@
+name = "HNG-FEC"
+group = "Military and diplomatic"
+modulation = "FSK"
+width_hz = 600
+baud = [100.05]
+shift_hz = [400.0]
+users = "Hungarian diplomatic service"
+description = "One-way teleprinter link with characters of 15 bits."
+wiki = "https://www.sigidwiki.com/wiki/HNG-FEC"

@@ -28,6 +28,7 @@ pub mod sequences;
 pub mod serial;
 pub mod sitor;
 pub mod tables;
+pub mod telex;
 pub mod twotone;
 
 use decsig_dsp::{C32, Rng};
@@ -125,6 +126,17 @@ pub fn all() -> &'static [Mode] {
         Mode { id: "cis-3000", width: 3600.0, seconds: 1.5, generate: cis::generate_3000, test: cis::test_3000 },
         Mode { id: "drm", width: 10_000.0, seconds: 3.0, generate: drm::generate, test: drm::test },
         Mode { id: "wefax", width: 1200.0, seconds: 8.0, generate: fax::generate, test: fax::test },
+        Mode { id: "pol-arq", width: 450.0, seconds: 8.0, generate: telex::pol_arq, test: telex::test_pol_arq },
+        Mode { id: "cis-50-50", width: 700.0, seconds: 8.0, generate: telex::cis_50, test: telex::test_cis_50 },
+        Mode { id: "arq-e3", width: 700.0, seconds: 8.0, generate: telex::arq_e3, test: telex::test_arq_e3 },
+        Mode { id: "arq-m2-242", width: 600.0, seconds: 8.0, generate: telex::m2_242, test: telex::test_m2_242 },
+        Mode { id: "si-fec", width: 600.0, seconds: 8.0, generate: telex::si_fec, test: telex::test_si_fec },
+        Mode { id: "arq-m2-342", width: 600.0, seconds: 8.0, generate: telex::m2_342, test: telex::test_m2_342 },
+        Mode { id: "arq-m4-242", width: 700.0, seconds: 6.0, generate: telex::m4_242, test: telex::test_m4_242 },
+        Mode { id: "arq-m4-342", width: 700.0, seconds: 6.0, generate: telex::m4_342, test: telex::test_m4_342 },
+        Mode { id: "arq-n", width: 600.0, seconds: 8.0, generate: telex::arq_n, test: telex::test_arq_n },
+        Mode { id: "arq-e", width: 600.0, seconds: 8.0, generate: telex::arq_e, test: telex::test_arq_e },
+        Mode { id: "fsk-async", width: 800.0, seconds: 8.0, generate: telex::fsk_async, test: telex::test_async },
     ];
     M
 }

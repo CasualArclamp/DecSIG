@@ -1,0 +1,9 @@
+name = "ARQ-E"
+group = "Military and diplomatic"
+modulation = "FSK"
+width_hz = 650
+baud = [48.0, 64.0, 72.0, 86.0, 96.0, 144.0, 184.6, 192.0]
+shift_hz = [400.0]
+users = "Military and diplomatic links"
+description = "Duplex teleprinter link with ITA2 and a parity bit. One character in each cycle of 4 or 8 is inverted."
+wiki = "https://www.sigidwiki.com/wiki/ARQ-E(E3)"

@@ -1,0 +1,9 @@
+name = "North Korean FSK 600"
+group = "Military and diplomatic"
+modulation = "FSK"
+width_hz = 1300
+baud = [600.0]
+shift_hz = [600.0]
+users = "North Korean diplomatic service"
+description = "Two-tone data link with 600 baud."
+wiki = "https://www.sigidwiki.com/wiki/North_Korean_Diplo_FSK"

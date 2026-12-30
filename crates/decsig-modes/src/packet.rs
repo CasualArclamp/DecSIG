@@ -47,10 +47,17 @@ fn starts(bits: &[u8]) -> Vec<usize> {
     out
 }
 
+/// The place of the gzip head. The link sends no file name and no time, so the first 9
+/// bytes are known, and some wrong bits are permitted.
+fn zip_start(m: &[u8]) -> Option<usize> {
+    let wrong = |w: &[u8]| w.iter().zip([0x1F, 0x8B, 0x08, 0, 0, 0, 0, 0, 0]).map(|(a, b)| (a ^ b).count_ones()).sum::<u32>();
+    (0..m.len().saturating_sub(12)).map(|i| (wrong(&m[i..i + 9]), i)).min().filter(|v| v.0 <= 8).map(|v| v.1)
+}
+
 /// Gives the text up to the first error, and true when all of it is correct.
 fn unzip(data: &[u8]) -> Option<(String, bool)> {
-    // The usual head has 10 bytes. A name of the file is not known on this link.
-    if data.len() < 12 || data[3] != 0 {
+    // The head has 10 bytes.
+    if data.len() < 12 {
         return None;
     }
     let mut z = flate2::Decompress::new(false);
@@ -95,9 +102,12 @@ pub fn read(bits: &[u8]) -> Option<(String, String)> {
             continue;
         }
         let message: Vec<u8> = b[HEAD..].chunks(FRAME).flat_map(|f| f.iter().skip(5).take(PART).copied()).collect();
-        if let Some(z) = message.windows(3).position(|w| w == [0x1F, 0x8B, 0x08])
-            && let Some((t, good)) = unzip(&message[z..])
-        {
+        if let Some(z) = zip_start(&message) {
+            // Text needs some length: an error in the first bytes stops all of it.
+            let Some((t, good)) = unzip(&message[z..]).filter(|v| v.1 || v.0.len() > 40) else {
+                text += "[gzip text with errors near its start: not readable]\n";
+                continue;
+            };
             mails += 1;
             text += t.trim_end();
             text += if good { "\n[The check of the text is correct]\n" } else { "\n[The text has errors, or it is not complete]\n" };

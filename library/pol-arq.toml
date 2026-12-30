@@ -1,0 +1,9 @@
+name = "POL-ARQ"
+group = "Military and diplomatic"
+modulation = "FSK"
+width_hz = 400
+baud = [100.0, 150.0, 200.0]
+shift_hz = [240.0]
+users = "Polish diplomatic service"
+description = "Duplex teleprinter link. Each character has 7 bits, and four of them are ones."
+wiki = "https://www.sigidwiki.com/wiki/POL-ARQ"

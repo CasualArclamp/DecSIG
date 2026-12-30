@@ -16,7 +16,7 @@ const HELP: &str = "decsig: name and decode HF signals
 
   decsig identify FILE [--centre HZ] [--width HZ] [--start S] [--seconds S]
                        [--iq | --audio] [--json] [--mode ID] [--code CODE]
-  decsig watch FILE [--speed X]    run a file as a live signal, and print each change
+  decsig watch FILE [--speed X] [--code CODE]   run a file as a live signal, and print each change
   decsig bits FILE [--code CODE]   read a text file of 0 and 1
   decsig score FILE...             one line for each file
   decsig make MODE FILE.wav [--seconds S] [--snr DB] [--channel KEY] [--seed N]
@@ -73,7 +73,7 @@ fn run(r: &Recording, centre: Option<f64>, width: Option<f64>) -> (Report, f64) 
 }
 
 /// Run a file as a live signal and print each change of the name, with its time.
-fn watch(file: &Path, kind: Kind, speed: f64) {
+fn watch(file: &Path, kind: Kind, speed: f64, code: &str) {
     let live = Live::start(Source::File { path: file.to_path_buf(), kind, again: false }, speed);
     let (mut last, mut seen, mut data) = (String::new(), 0, vec![]);
     loop {
@@ -103,7 +103,7 @@ fn watch(file: &Path, kind: Kind, speed: f64) {
             break;
         }
     }
-    if let Ok(t) = decode(&data, "auto") {
+    if let Ok(t) = decode(&data, code) {
         println!("{t}");
     }
 }
@@ -117,7 +117,7 @@ fn cut(r: &mut Recording, start: f64, seconds: f64) {
 fn text(f: &Found) -> String {
     let mut s = String::new();
     let mut rows = 0;
-    let corrected = f.items.iter().any(|i| matches!(i.out, Out::Data(_)));
+    let corrected = f.items.iter().any(|i| matches!(i.out, Out::Data(_) | Out::Text(_) | Out::Line(_)));
     for i in &f.items {
         match &i.out {
             Out::Text(t) => s += t,
@@ -265,8 +265,9 @@ fn command(mut a: Args) -> Result<(), String> {
         }
         "watch" => {
             let speed = a.number("--speed")?.unwrap_or(1.0);
+            let code = a.value("--code")?;
             let file = a.0.first().ok_or("name a file")?;
-            watch(Path::new(file), kind, speed);
+            watch(Path::new(file), kind, speed, code.as_deref().unwrap_or("auto"));
         }
         "bits" => {
             let code = a.value("--code")?.unwrap_or("auto".into());

@@ -4,7 +4,7 @@
 use crate::library::{Entry, entry, library};
 use crate::measure::{Measured, measure};
 use decsig_dsp::{C32, FS, lowpass, mix};
-use decsig_modes::Found;
+use decsig_modes::{Found, telex};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum State {
@@ -112,9 +112,10 @@ pub fn identify(x: &[C32], hints: &[f64]) -> Report {
             centres.push(*h);
         }
     }
-    let tests: Vec<(&'static str, Option<Found>)> = std::thread::scope(|s| {
+    let mut tests: Vec<(&'static str, Option<Found>)> = std::thread::scope(|s| {
         let jobs: Vec<_> = decsig_modes::all()
             .iter()
+            .filter(|m| !telex::IDS.contains(&m.id))
             .map(|m| {
                 let (measured, centres) = (&measured, &centres);
                 let job = s.spawn(move || {
@@ -137,12 +138,20 @@ pub fn identify(x: &[C32], hints: &[f64]) -> Report {
             .collect();
         jobs.into_iter().map(|(id, j)| (id, j.join().unwrap_or(None))).collect()
     });
+    // One reader serves all teleprinter systems, and also a signal without a name.
+    let mut reader = None;
+    if tests.iter().all(|t| t.1.as_ref().is_none_or(|f| !f.proved)) {
+        reader = telex::read(x, measured.centre_hz, measured.width_hz);
+        if let Some(f) = reader.take_if(|f| f.mode != "fsk") {
+            tests.push((f.mode, Some(f)));
+        }
+    }
+    let testable = |id: &str| tests.iter().any(|t| t.0 == id) || telex::IDS.contains(&id);
     let mut candidates: Vec<(Candidate, Option<Found>)> = library()
         .iter()
         .map(|e| {
             let (score, probable, why) = compare(e, &measured);
             let found = tests.iter().find(|t| t.0 == e.id).and_then(|t| t.1.clone());
-            let testable = tests.iter().any(|t| t.0 == e.id);
             let c = match &found {
                 Some(f) if f.proved => Candidate {
                     entry: e,
@@ -152,7 +161,7 @@ pub fn identify(x: &[C32], hints: &[f64]) -> Report {
                 },
                 Some(f) => Candidate { entry: e, score: 0.4 + 0.4 * f.quality, state: State::Probable, why: f.why.clone() },
                 // A mode with a test that failed is not probable.
-                None if testable => Candidate {
+                None if testable(&e.id) => Candidate {
                     entry: e,
                     score: score * 0.4,
                     state: State::Unknown,
@@ -173,7 +182,7 @@ pub fn identify(x: &[C32], hints: &[f64]) -> Report {
     let mut found = candidates.first_mut().and_then(|c| c.1.take());
     // A signal without a name can still give its bits.
     if state == State::Unknown {
-        found = decsig_modes::twotone::read(x, measured.centre_hz, measured.width_hz);
+        found = reader;
     }
     Report { state, candidates: candidates.into_iter().map(|c| c.0).collect(), measured, found }
 }

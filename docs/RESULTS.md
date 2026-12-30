@@ -23,6 +23,11 @@ AWGN:
 | CW | 3 | 10 | 10 | 10 |
 | RTTY | 6 | 6 | 6 | 10 |
 | WEFAX | 0 | 0 | 6 | 10 |
+| ARQ-M4-242, ARQ-M4-342, POL-ARQ | 0 | 10 | 10 | 10 |
+| ARQ-E3, asynchronous FSK | 0 | 5 | 10 | 10 |
+| ARQ-M2-242, ARQ-M2-342, SI-FEC, ARQ-N | 0 | 0 | 10 | 10 |
+| ARQ-E | 0 | 0 | 5 | 10 |
+| CIS-50-50 | 0 | 0 | 0 | 10 |
 
 Fading (ITU-R F.1487, mid-latitude, moderate):
 
@@ -45,8 +50,12 @@ Fading (ITU-R F.1487, mid-latitude, moderate):
 | CW | 0 | 0 | 5 | 10 |
 | RTTY | 0 | 0 | 4 | 6 |
 | WEFAX | 0 | 0 | 0 | 5 |
+| Asynchronous FSK | 0 | 0 | 2 | 7 |
+| ARQ-M4-242, ARQ-M4-342, POL-ARQ | 0 | 0 | 1 to 3 | 4 to 5 |
+| ARQ-M2, SI-FEC, ARQ-N, ARQ-E, ARQ-E3 | 0 | 0 | 0 to 1 | 1 to 2 |
+| CIS-50-50 | 0 | 0 | 0 | 0 |
 
-CW, RTTY, WEFAX, DRM and the parallel modes do not reach the -5 dB target. SITOR-B and
+CW, RTTY, WEFAX, DRM, the FSK teleprinter modes and the parallel modes do not reach the -5 dB target. SITOR-B and
 DSC reach it only without fading. A parallel mode divides its power between its tones,
 so each tone is weak. The values of the military
 modes, CW and WEFAX are new.
@@ -59,7 +68,7 @@ before the change.
 ## Real clips
 
 The score uses the audio clips of the Signal Identification Wiki that were on
-the computer: 852, 30 s maximum of each. 77 clips are "proved":
+the computer: 852, 30 s maximum of each. 94 clips are "proved":
 
 - The names agree with the wiki names for almost all of these clips.
 - One selective call of ITU-R M.493-4 shows as DSC, which uses related symbols.
@@ -71,8 +80,8 @@ the computer: 852, 30 s maximum of each. 77 clips are "proved":
 - Three clips (4605 kHz, 13.045 MHz unidentified, 6.363 MHz HFXL) agree with CIS-12 or
   STANAG 4539, but their file names do not confirm it.
 
-After the last changes, the score ran again only for the clips with a changed test.
-About 150 clips are "probable". This state is not reliable: some of these names are
+The score ran for all clips after the FSK modes came in. No clip lost its proved name.
+157 clips are "probable". This state is not reliable: some of these names are
 wrong.
 
 ## Military PSK modes
@@ -117,6 +126,30 @@ wrong.
 - DecSIG does not play DRM audio. [DecDRM](https://github.com/CasualArclamp/DecDRM) does.
 - Some Link-11 clips stay without a name.
 
+## FSK teleprinter modes
+
+One reader gives the bits. Then the rule of the characters names the system. The wiki
+clips gave these results:
+
+| Mode | Clips proved | Output |
+|---|---|---|
+| ARQ-M2-242, ARQ-M2-342, ARQ-M4-242, ARQ-M4-342 | 1 of 1 each | Text of each channel (ITA3) |
+| SI-FEC | 1 of 1 | Readable text (ITA3) |
+| POL-ARQ | 3 of 4, the idle clip is "probable" | Readable text (CCIR 476) |
+| ARQ-E3 | 3 of 4 | Idle or short text |
+| ARQ-N | 1 of 1 | Raw bits |
+| CIS-50-50 | 1 of 1 | Letters without clear text |
+| Asynchronous FSK (ASCII, Bulgarian ASCII, CIS-11) | 4 | Bits, Auto finds ASCII text |
+
+- ARQ-E uses the same rule as ARQ-N with one inverted character in a cycle. No real clip
+  confirms it.
+- RUM-FEC, STANAG 4481 FSK, HNG-FEC, FEC-A, Datawell buoys and North Korean FSK 600 are
+  only "probable": the baud, the shift and the bit period agree, but there is no proof.
+- These clips have no name yet: SITOR-A, SWED-ARQ, ARQ6-90, ARQ6-98, SI-ARQ, HC-ARQ,
+  DUP-ARQ, RAC-ARQ, TT2300 and CIS-14.
+- One Russian clip (VEZHA) shows as HNG-FEC, "probable". This is probably wrong.
+- Fading stops the FSK reader. Its tone filters have no equaliser.
+
 ## Unknown FSK
 
 A two-tone signal without a name gives its baud, shift, repeat period and bits. The test
@@ -145,6 +178,21 @@ The real clips confirm these items:
 The idle clip does not prove its interleaver, because all its bits are equal.
 The slow rates (300, 150 and 75 bit/s) have no test.
 
+## HF mail over MIL-STD-188-110
+
+A recording of a link (238 s, 2G ALE, then MIL-STD-188-110 and STANAG 4415) gave these
+results:
+
+- With all of a message in the input, DecSIG reads the two long messages. They hold e-mails as gzip data, and Auto shows their
+  text. gzip is a compression, so this is not decryption.
+- The two e-mails have errors, so the check of the text fails. The text up to the first
+  error is correct.
+- In a live run, the second e-mail is readable from some start times only. A fade near
+  its start makes about 20 wrong bits, and gzip cannot continue after them.
+- DecSIG reads five control packets. One burst with 0 dB SNR stays without data.
+- The bit mapping at 75 bit/s was wrong before. The generator had the same fault, so only
+  the real signal showed it.
+
 ## Automatic text format
 
 Auto tries ASCII (7 and 8 bit), ITA1, ITA2, CCIR 476 and MTK-2. For each code it
@@ -169,6 +217,17 @@ The statistics are for English and Russian text. MTK-2 text with only one shift
 to Cyrillic can show as ITA2 in Latin letters. Auto does not decrypt.
 
 ## Live
+
+The recording above, at normal speed:
+
+| Change | Before | Now |
+|---|---|---|
+| 2G ALE to MIL-STD-188-110 (starts at about 23.5 s) | 26.3 s | 25.1 to 25.7 s |
+| STANAG 4415 to MIL-STD-188-110 (starts at about 15 s) | No change | 18.4 s |
+| 2G ALE stops | No change | "Unknown" after 4 to 7 s |
+
+Before, the old name stayed in many cases until its signal left the 18 s window. A
+generated STANAG 4285 signal after 2G ALE gets its name in 1.3 s.
 
 - Sound card, through a virtual cable: RTTY as mono audio, and STANAG 4539 as I/Q at
   9 kHz from the centre. The two gave their text. No real receiver was used.

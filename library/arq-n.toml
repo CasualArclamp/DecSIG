@@ -1,0 +1,9 @@
+name = "ARQ-N"
+group = "Military and diplomatic"
+modulation = "FSK"
+width_hz = 550
+baud = [96.0]
+shift_hz = [400.0]
+users = "Diplomatic links"
+description = "Duplex teleprinter link with ITA2 and a parity bit. No character is inverted."
+wiki = "https://www.sigidwiki.com/wiki/ARQ-N"

@@ -91,6 +91,11 @@ fn period(b: &[u8]) -> Option<(usize, f32)> {
 
 /// Read a channel. `centre` and `width` are the measured values.
 pub fn read(x: &[C32], centre: f64, width: f64) -> Option<Found> {
+    Some(read_shift(x, centre, width)?.0)
+}
+
+/// The same, with the shift.
+pub fn read_shift(x: &[C32], centre: f64, width: f64) -> Option<(Found, f64)> {
     if x.len() < 24_000 || !(40.0..=2400.0).contains(&width) {
         return None;
     }
@@ -121,7 +126,10 @@ pub fn read(x: &[C32], centre: f64, width: f64) -> Option<Found> {
     }
     let (b, clear) = baud(&e, b * 1.3)?;
     // Noise gives about 1 for the first value. A random clock gives half of the time near a tone.
-    if clear * clear * (e.len() as f32) < 30.0 || clear < 0.5 || near < 0.6 || shift < 0.4 * b {
+    // Many edges also show a clock that echoes make unclear.
+    let clock_power = clear * clear * e.len() as f32;
+    let sure = clear > 0.5 && near > 0.6 || clear > 0.33 && near > 0.5 && clock_power > 150.0;
+    if clock_power < 30.0 || !sure || shift < 0.4 * b {
         return None;
     }
     let first = clock(&d, b);
@@ -131,7 +139,7 @@ pub fn read(x: &[C32], centre: f64, width: f64) -> Option<Found> {
         return None;
     }
     let again = period(&bits).map_or(String::new(), |(n, _)| format!(", repeats each {n} bits ({:.1} ms)", n as f64 / b * 1000.0));
-    Some(Found {
+    let found = Found {
         mode: "fsk",
         proved: false,
         quality: clear,
@@ -146,7 +154,8 @@ pub fn read(x: &[C32], centre: f64, width: f64) -> Option<Found> {
             .enumerate()
             .map(|(k, c)| Item { t: (first / FS) + (40 * k + c.len() - 1) as f64 / b, out: Out::Bits(c.to_vec()) })
             .collect(),
-    })
+    };
+    Some((found, shift))
 }
 
 #[cfg(test)]
