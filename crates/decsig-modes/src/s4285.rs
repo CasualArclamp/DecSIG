@@ -222,6 +222,11 @@ fn find(x: &[C32], baud: f64, mode: &'static str) -> Option<Found> {
         return None;
     }
     let (level, start, hz) = best;
+    let hit = &s.iter().find(|f| f.hz == hz)?.hit;
+    let mean = |p: usize| hit[p..].iter().step_by(period).take(frames).sum::<f32>() / frames as f32;
+    if !crate::serial::alone(start, period, (sum / count) as f32, mean) {
+        return None;
+    }
     // The clocks of the transmitter and the recorder differ: 100 ppm is 5 symbols in 20 s.
     let slip = drift(&mix(&y, -hz, 2.0 * baud), &seq, baud, start, period);
     let y = resample(x, FS, 2.0 * baud / (1.0 + slip), baud * 0.6, baud * 0.2);

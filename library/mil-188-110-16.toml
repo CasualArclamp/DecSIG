@@ -1,0 +1,8 @@
+name = "MIL-STD-188-110 16-tone"
+group = "Military and diplomatic"
+modulation = "PSK"
+width_hz = 2100
+baud = [75.0]
+users = "NATO"
+description = "Sixteen carriers side by side, each 75 Bd, and a pilot tone below them."
+wiki = "https://www.sigidwiki.com/wiki/MIL-STD-188-110_Appendix_A_16-Tone"

@@ -357,6 +357,17 @@ pub struct Lock {
     pub level: f32,
 }
 
+/// True when only one place in the frame fits the probes. Steady tones fit many places.
+/// `power(place)` is the mean power of the probes in the best part.
+pub fn alone(best: usize, places: usize, chance: f32, power: impl Fn(usize) -> f32) -> bool {
+    let far = |p: usize| {
+        let d = p.abs_diff(best);
+        d.min(places - d) > 40
+    };
+    let other = (0..places).filter(|p| far(*p)).map(&power).fold(0.0, f32::max);
+    power(best) - chance > 2.0 * (other - chance)
+}
+
 /// Follow the frames from a sure part to both sides, with the clock error.
 /// `hit(frame, half symbols of shift)` is the power of the probe of a frame.
 pub fn follow(sure: (i64, i64), start: f64, frame: f64, chance: f32, hit: impl Fn(i64, i64) -> Option<f32>) -> (f64, f64, i64, i64) {

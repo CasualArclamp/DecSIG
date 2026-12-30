@@ -158,13 +158,16 @@ pub fn test(x: &[C32]) -> Option<Found> {
     }
     close(&mut sym, env.len() as f64 / RATE, &mut items, &mut good, &mut chars);
     let share = good as f32 / chars.max(1) as f32;
+    // Regular pulses give one letter all the time, for example E or T.
+    let same = |t: &str| items.iter().filter(|i| matches!(&i.out, Out::Text(v) if v == t)).count() as i32;
+    let varied = CODES.iter().map(|c| same(&c.1.to_string())).max().unwrap_or(0) * 5 < chars * 3;
     let c = median(&mut contrast);
     if quality < 0.45 || share < 0.7 || c < 3.0 || long < 3 || long + 3 > ons.len() || chars < 5 {
         return None;
     }
     Some(Found {
         mode: "cw",
-        proved: quality > 0.62 && share > 0.9 && chars >= 8,
+        proved: quality > 0.62 && share > 0.9 && chars >= 8 && varied,
         quality,
         why: format!("{good} of {chars} Morse characters are valid, on times are 1 or 3 dots"),
         offset_hz: f,

@@ -6,7 +6,9 @@
 
 use crate::fec::{conv_encode, parity, viterbi_open};
 use crate::rls::psk;
-use crate::serial::{Bank, Lock, Set, Slot, corrected, equalise, follow, good_frames, psk_set, snr, soft_bits, step_hz, symbol, upright};
+use crate::serial::{
+    Bank, Lock, Set, Slot, alone, corrected, equalise, follow, good_frames, psk_set, snr, soft_bits, step_hz, symbol, upright,
+};
 use crate::{Found, Item, Out, Point, View};
 use decsig_dsp::{C32, Rng, shape};
 
@@ -221,6 +223,13 @@ fn find(bank: &Bank, data: usize, probe: usize) -> Option<Lock> {
         return None;
     }
     let c = bank.at(&seqs, hz);
+    let mean = |phase: usize| {
+        let h = (first as usize..first as usize + part).filter_map(|j| c[j % kinds].get(place(phase, j)));
+        h.clone().map(|v| v.norm_sqr()).sum::<f32>() / h.count().max(1) as f32
+    };
+    if !alone(phase, period, chance, mean) {
+        return None;
+    }
     let value = |f: i64, shift: i64| -> Option<C32> {
         let p = phase as i64 + 2 * (f * frame as i64 + data as i64) + shift;
         c[f.rem_euclid(kinds as i64) as usize].get(usize::try_from(p).ok()?).copied()
@@ -369,8 +378,9 @@ pub fn test(x: &[C32]) -> Option<Found> {
     }
     Some(Found {
         mode: "mil-188-110",
-        proved: lock.sigma > 12.0 && lock.level * probe as f32 > 1.6,
-        quality: lock.level.sqrt().min(1.0),
+        proved: lock.sigma > 20.0 && lock.level * probe as f32 > 1.6,
+        // Without the message in the probes, a STANAG 4415 signal can look the same.
+        quality: lock.level.sqrt().min(1.0) * if found.is_some() { 1.0 } else { 0.7 },
         why: format!("{frames} known probes of {probe} symbols, {:.0} sigma over the noise", lock.sigma),
         offset_hz: lock.hz,
         baud: BAUD,
@@ -425,6 +435,14 @@ pub fn test_4415(x: &[C32]) -> Option<Found> {
         return None;
     }
     let c = bank.at(&seqs, hz);
+    let part_mean = |phase: usize| {
+        let h = (first as usize..first as usize + part)
+            .filter_map(|j| (0..4).filter_map(|w| c[j % 5 * 8 + w].get(phase + 64 * j)).map(|v| v.norm_sqr()).max_by(f32::total_cmp));
+        h.clone().sum::<f32>() / h.count().max(1) as f32
+    };
+    if !alone(phase, 2 * TURN, mean, part_mean) {
+        return None;
+    }
     let power = |f: i64, row: usize, shift: i64| -> Option<C32> {
         c[f.rem_euclid(5) as usize * 8 + row].get(usize::try_from(phase as i64 + 64 * f + shift).ok()?).copied()
     };
@@ -493,7 +511,7 @@ pub fn test_4415(x: &[C32]) -> Option<Found> {
     }
     Some(Found {
         mode: "stanag-4415",
-        proved: sigma > 14.0,
+        proved: sigma > 14.0 && (found.is_some() || level > 0.6),
         quality: level.sqrt().min(1.0),
         why: format!("{frames} known sequences of 32 chips, {sigma:.0} sigma over the noise"),
         offset_hz: hz + f64::from(fine.arg()) / std::f64::consts::TAU * BAUD / 32.0,

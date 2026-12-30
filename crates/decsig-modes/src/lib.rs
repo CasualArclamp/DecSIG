@@ -12,6 +12,7 @@ pub mod fsk;
 pub mod ft8;
 pub mod hfdl;
 pub mod m110a;
+pub mod parallel;
 pub mod psk31;
 pub mod rls;
 pub mod rtty;
@@ -106,6 +107,9 @@ pub fn all() -> &'static [Mode] {
         Mode { id: "mil-188-110", width: 2750.0, seconds: 3.0, generate: m110a::generate, test: m110a::test },
         Mode { id: "stanag-4415", width: 2750.0, seconds: 4.0, generate: m110a::generate_4415, test: m110a::test_4415 },
         Mode { id: "stanag-4539", width: 2750.0, seconds: 4.0, generate: s4539::generate, test: s4539::test },
+        Mode { id: "cis-12", width: 3300.0, seconds: 4.0, generate: parallel::generate_cis12, test: parallel::test_cis12 },
+        Mode { id: "mil-188-110-16", width: 3300.0, seconds: 4.0, generate: parallel::generate_16, test: parallel::test_16 },
+        Mode { id: "mil-188-110-39", width: 3300.0, seconds: 5.0, generate: parallel::generate_39, test: parallel::test_39 },
         Mode { id: "wefax", width: 1200.0, seconds: 8.0, generate: fax::generate, test: fax::test },
     ];
     M

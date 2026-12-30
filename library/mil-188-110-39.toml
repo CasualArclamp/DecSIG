@@ -1,0 +1,8 @@
+name = "MIL-STD-188-110 39-tone"
+group = "Military and diplomatic"
+modulation = "PSK"
+width_hz = 2500
+baud = [44.44]
+users = "NATO"
+description = "Thirty-nine carriers side by side, each 44.44 Bd, and a pilot tone below them."
+wiki = "https://www.sigidwiki.com/wiki/MIL-STD-188-110_Appendix_B_39-Tone"

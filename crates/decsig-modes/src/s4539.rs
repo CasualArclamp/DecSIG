@@ -6,7 +6,7 @@
 
 use crate::fec::{conv_encode, viterbi_ring};
 use crate::rls::psk;
-use crate::serial::{Bank, Set, Slot, Symbol, corrected, equalise, follow, psk_set, snr, soft_bits, step_hz, symbol};
+use crate::serial::{Bank, Set, Slot, Symbol, alone, corrected, equalise, follow, psk_set, snr, soft_bits, step_hz, symbol};
 use crate::{Found, Item, Out, Point, View};
 use decsig_dsp::{C32, Rng, mix, shape};
 
@@ -233,6 +233,13 @@ pub fn test(x: &[C32]) -> Option<Found> {
         return None;
     }
     let c = bank.at(&seqs, hz).remove(0);
+    let mean = |phase: usize| {
+        let h = (first..first + part).filter_map(|j| c.get(phase + j * period));
+        h.clone().map(|v| v.norm_sqr()).sum::<f32>() / h.count().max(1) as f32
+    };
+    if !alone(phase, period, 1.0 / PROBE as f32, mean) {
+        return None;
+    }
     // Frame 0 is in the strongest part, so it is not on the other side of a preamble.
     let power = |i: usize| (0..5).filter_map(|k| c.get(phase + (i + k) * period)).map(|v| v.norm_sqr()).sum::<f32>();
     let zero = (first..first + part).max_by(|a, b| power(*a).total_cmp(&power(*b)))? + 2;

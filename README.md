@@ -3,11 +3,12 @@
 DecSIG identifies HF signals and decodes them. It measures a signal, names it,
 shows its symbols at 60 Hz and decodes it.
 
-> **Work in progress.** Milestone 1 is complete: ten modes, files and KiwiSDR.
+> **Work in progress.** Inputs: files, sound card (audio, IF or I/Q) and KiwiSDR.
 > There is no release yet.
 
 Modes: CW, RTTY, PSK31, FT8, SITOR-B, DSC, 2G ALE, HFDL, STANAG 4285,
-STANAG 4529 and WEFAX.
+STANAG 4415, STANAG 4529, STANAG 4539, MIL-STD-188-110 (serial, 16-tone and
+39-tone), CIS-12 and WEFAX.
 
 ## Use
 
@@ -16,6 +17,9 @@ cargo run --release -p decsig-gui
 cargo run --release -p decsig-cli -- identify recording.mp3
 ```
 
+- Select "Sound card", the input device and the type of signal, then "Start".
+- Select "KiwiSDR", then a receiver in the list. The list shows only receivers whose
+  owners permit apps.
 - Click a signal on the waterfall to select it. Drag to set the edges.
 - Turn the wheel on the waterfall to zoom.
 - Select a code in the DECODER panel to read raw bits: ASCII, ITA1, ITA2, MTK-2,
@@ -36,4 +40,5 @@ The mode data and samples are from the
 GPL-3.0-or-later. See [LICENSE](LICENSE). The HFDL sequences follow
 [dumphfdl](https://github.com/szpajder/dumphfdl) (GPL-3.0-or-later). The FT8
 tables and message format follow [ft8_lib](https://github.com/kgoba/ft8_lib)
-(MIT).
+(MIT). The military modem modes follow MIL-STD-188-110C and are checked
+against [gr-digitalhf](https://github.com/ohleck/gr-digitalhf) (GPL-3.0-or-later).
