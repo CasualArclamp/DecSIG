@@ -43,7 +43,7 @@ Fading (ITU-R F.1487, mid-latitude, moderate):
 CW, RTTY, WEFAX and the parallel modes do not reach the -5 dB target. SITOR-B and
 DSC reach it only without fading. A parallel mode divides its power between its tones,
 so each tone is weak. The values of the military
-modes, CW and WEFAX are new. The other modes did not change after their last curves.
+modes, CW and WEFAX are new.
 
 The tests for PSK31, RTTY, SITOR-B and the two STANAG modes changed after these curves.
 New runs gave the same values for PSK31, RTTY and SITOR-B in AWGN, and for PSK31 and
