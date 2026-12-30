@@ -78,6 +78,7 @@ Each number has one of these labels:
 | Wiki samples | One 7z database |
 | Credit | One general credit to the wiki |
 | Other decoders | Read them, then write our own Rust code from the specifications |
+| Window layout | Layout 3: all measurement views open. The autocorrelation and the baud view have a line at the expected value of the named mode. |
 | Programs | A GUI, and a CLI that writes JSON |
 | Systems | Windows and Linux |
 | First milestone | 10 modes, end to end |
@@ -99,14 +100,12 @@ Steps 4 to 6 repeat while the signal continues. The result can thus improve.
 
 | Crate | Contents | Start point |
 |---|---|---|
-| `decsig-io` | Files, sound card, Kiwi, SDR hardware, SDR++ server | `decdrm-kiwi`, `declab-io`. The Airspy HF+ driver is new. |
-| `decsig-dsp` | Down-converter, filters, notch, timing, equalisers | `declab-dsp`, `decsat-dsp` |
-| `decsig-measure` | The measurement stage | `estimate.rs` and `period.rs` of DecSAT |
-| `decsig-library` | TOML modes, matcher, 7z reader | New |
-| `decsig-net` | The small network, inference on the CPU | New |
+| `decsig-dsp` | Files, down-converter, filters, spectra, channel models | `decarq-chan`, QSB |
 | `decsig-modes` | A generator, a matched test and a decoder for each mode | New |
-| `decsig-engine` | VFOs, threads, snapshots for the window | `declab-engine` |
-| `decsig-cli`, `decsig-gui` | The two programs | egui, as in DecLAB |
+| `decsig-engine` | Measurement, TOML library, names, live channel, KiwiSDR | `decdrm-kiwi` |
+| `decsig-cli`, `decsig-gui` | The two programs | egui, as in DecARQ |
+
+The network, the SDR hardware and the 7z reader get their own crates later.
 
 ## 3. Identification
 
@@ -335,8 +334,9 @@ STANAG 4285 and WEFAX.
 
 ## 9. Open items
 
-- The window layout.
-- The preamble values of STANAG 4285, against the STANAG text.
+- The notch. M1 has no notch.
+- STANAG 4285 error correction. M1 gives the bits before the error correction.
+- A lower limit for CW, RTTY and WEFAX in fading. See [RESULTS.md](RESULTS.md).
 - An Airspy HF+ for a test of the new driver.
 - The modulation and frame data of VARA HF, PACTOR II and PACTOR III. The raw
   bits need them.

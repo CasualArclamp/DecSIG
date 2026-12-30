@@ -45,7 +45,9 @@ fn slots(msg: &[u8]) -> Vec<u8> {
 pub fn generate(r: &mut Rng, secs: f64) -> Vec<C32> {
     let mut tones = vec![];
     while (tones.len() as f64) < secs * BAUD {
-        let id = |r: &mut Rng| -> [u8; 5] { [r.below(77) as u8, r.below(100) as u8, r.below(100) as u8, r.below(100) as u8, r.below(10) as u8 * 10] };
+        let id = |r: &mut Rng| -> [u8; 5] {
+            [r.below(77) as u8, r.below(100) as u8, r.below(100) as u8, r.below(100) as u8, r.below(10) as u8 * 10]
+        };
         let mut m = vec![120u8, 120];
         m.extend(id(r));
         m.push(108);
@@ -97,18 +99,24 @@ fn describe(m: &[u8]) -> String {
     };
     match m[0] {
         112 if m.len() >= 7 => {
-            let nature = ["fire", "flooding", "collision", "grounding", "listing", "sinking", "adrift", "undesignated", "abandoning ship", "piracy", "man overboard"];
+            let nature = [
+                "fire",
+                "flooding",
+                "collision",
+                "grounding",
+                "listing",
+                "sinking",
+                "adrift",
+                "undesignated",
+                "abandoning ship",
+                "piracy",
+                "man overboard",
+            ];
             let n = m.get(6).and_then(|v| nature.get(usize::from(v.wrapping_sub(100)))).copied().unwrap_or("unknown");
             format!("{format} from {}, nature: {n}", mmsi(&m[1..6]))
         }
         116 if m.len() >= 8 => format!("{format} from {}, {}, {}", mmsi(&m[2..7]), category(m[1]), command(m[7])),
-        _ if m.len() >= 13 => format!(
-            "{format} to {} from {}, {}, {}",
-            mmsi(&m[1..6]),
-            mmsi(&m[7..12]),
-            category(m[6]),
-            command(m[12])
-        ),
+        _ if m.len() >= 13 => format!("{format} to {} from {}, {}, {}", mmsi(&m[1..6]), mmsi(&m[7..12]), category(m[6]), command(m[12])),
         _ => format!("{format}, not complete"),
     }
 }
@@ -168,10 +176,7 @@ pub fn test(x: &[C32]) -> Option<Found> {
             calls += usize::from(ok);
             sign_used = sign;
             let end = (first + (at as f64 + 10.0 * 2.0 * m.len() as f64) * FS / BAUD) / FS;
-            items.push(Item {
-                t: end,
-                out: Out::Line(format!("{}{}", describe(&m[1..]), if ok { "" } else { " (check failed)" })),
-            });
+            items.push(Item { t: end, out: Out::Line(format!("{}{}", describe(&m[1..]), if ok { "" } else { " (check failed)" })) });
         }
         at = (start + 20 * m.len() as i64).max(at as i64 + 10) as usize;
     }

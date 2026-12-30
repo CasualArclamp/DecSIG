@@ -3,6 +3,7 @@
 //! decodes. A test takes one channel at 12 kHz with the signal near 0 Hz.
 
 pub mod ale;
+pub mod codes;
 pub mod cw;
 pub mod dsc;
 pub mod fax;
@@ -42,7 +43,10 @@ pub enum Out {
     Text(String),
     /// One full message or call.
     Line(String),
+    /// Bits from the air: the interleaver and the error correction are still on them.
     Bits(Vec<u8>),
+    /// Bits after the error correction.
+    Data(Vec<u8>),
     /// One line of a picture, black = 0.
     Row(Vec<u8>),
 }

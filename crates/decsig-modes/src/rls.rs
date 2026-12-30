@@ -26,7 +26,15 @@ impl Rls {
         let mut r = Rng::new(9);
         let mut p = vec![C64::new(0.0, 0.0); n * n];
         (0..n).for_each(|i| p[i * n + i] = C64::new(2.0, 0.0));
-        Self { span, back, lambda, w: vec![C64::new(0.0, 0.0); n], p, u: vec![C64::new(0.0, 0.0); n], dither: (0..1021).map(|_| wide(r.gauss()) * 0.05).collect() }
+        Self {
+            span,
+            back,
+            lambda,
+            w: vec![C64::new(0.0, 0.0); n],
+            p,
+            u: vec![C64::new(0.0, 0.0); n],
+            dither: (0..1021).map(|_| wide(r.gauss()) * 0.05).collect(),
+        }
     }
 
     /// The equalised symbol at half symbol `at` of `x`. `past(1)` is the last decision.
@@ -35,7 +43,8 @@ impl Rls {
         for i in 0..n {
             let j = at + i as i64 - self.span as i64;
             // A little noise keeps the matrix sound: a clean signal has empty bands.
-            self.u[i] = usize::try_from(j).ok().and_then(|j| x.get(j)).map_or(C64::new(0.0, 0.0), |v| wide(*v)) + self.dither[j.rem_euclid(1021) as usize];
+            self.u[i] = usize::try_from(j).ok().and_then(|j| x.get(j)).map_or(C64::new(0.0, 0.0), |v| wide(*v))
+                + self.dither[j.rem_euclid(1021) as usize];
         }
         for i in 0..self.back {
             self.u[n + i] = wide(past(i + 1));
@@ -119,6 +128,19 @@ pub fn search(x: &[C32], seq: &[C32], baud: f64, range: f64, step: f64) -> Vec<S
             Search { hz, hit }
         })
         .collect()
+}
+
+/// A better frequency from the phase between the repeats of `seq`, `period` half
+/// symbols apart. An equaliser follows a tuning error late, so the error must be small.
+pub fn refine(x: &[C32], seq: &[C32], baud: f64, start: usize, period: usize, hz: f64) -> f64 {
+    let y = mix(x, -hz, 2.0 * baud);
+    let c: Vec<C32> = (start..)
+        .step_by(period)
+        .take_while(|s| s + 2 * seq.len() <= y.len())
+        .map(|s| seq.iter().enumerate().map(|(k, v)| y[s + 2 * k] * v.conj()).sum())
+        .collect();
+    let d: C32 = c.windows(2).map(|w| w[1] * w[0].conj()).sum();
+    hz + f64::from(d.arg()) / std::f64::consts::TAU * 2.0 * baud / period as f64
 }
 
 /// The nearest point of an M-point PSK set that starts at 0 degrees.

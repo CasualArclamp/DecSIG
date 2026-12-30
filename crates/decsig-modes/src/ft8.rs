@@ -178,9 +178,7 @@ pub fn modulate(tones: &[usize], base: f64) -> Vec<C32> {
         .map(|i| {
             let s = i as f64 / SPS as f64 - 0.5;
             let c = s.round() as i64;
-            let f: f64 = (c - 1..=c + 1)
-                .map(|j| tones[j.clamp(0, tones.len() as i64 - 1) as usize] as f64 * pulse(s - j as f64))
-                .sum();
+            let f: f64 = (c - 1..=c + 1).map(|j| tones[j.clamp(0, tones.len() as i64 - 1) as usize] as f64 * pulse(s - j as f64)).sum();
             a = (a + TAU * (base + f * BAUD) / FS) % TAU;
             cis(a)
         })
@@ -218,11 +216,8 @@ fn ldpc(llr: &[f32; 174]) -> Option<u128> {
             return (msg != 0 && crc14(msg) == (w & 0x3FFF) as u16).then_some(msg);
         }
         for (r, m) in FT8_CHECKS.iter().zip(e.iter_mut()) {
-            let t: Vec<f32> = r
-                .iter()
-                .zip(m.iter())
-                .map(|(b, v)| if *b > 0 { (-(post[usize::from(*b) - 1] - v) / 2.0).tanh() } else { 1.0 })
-                .collect();
+            let t: Vec<f32> =
+                r.iter().zip(m.iter()).map(|(b, v)| if *b > 0 { (-(post[usize::from(*b) - 1] - v) / 2.0).tanh() } else { 1.0 }).collect();
             for i in 0..7 {
                 if r[i] > 0 {
                     let p: f32 = t.iter().enumerate().filter(|v| v.0 != i).map(|v| v.1).product();
@@ -321,7 +316,7 @@ pub fn decode(x: &[C32]) -> (Vec<Message>, f32) {
 
 pub fn test(x: &[C32]) -> Option<Found> {
     let (m, best) = decode(x);
-    if m.is_empty() && best < 0.45 {
+    if m.is_empty() && best < 0.7 {
         return None;
     }
     let mid = m.iter().max_by(|a, b| a.sync.total_cmp(&b.sync)).map_or(0.0, |v| v.hz + 3.5 * BAUD);

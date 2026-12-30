@@ -1,0 +1,845 @@
+// made by CasualArclamp
+//! The window, layout 3: all measurement views are open.
+
+use crate::look::{APP, AXIS, BAD, BAR, DIM, GOOD, HEAD, LINE, SELECT, TEXT, WARN, WELL, font};
+use crate::views::{Dots, Graph, Mark, Picture, Waterfall, snap};
+use decsig_dsp::file::Kind;
+use decsig_engine::live::{Live, Source, Tune};
+use decsig_engine::measure::{ACF_MS, BAUD_MAX};
+use decsig_engine::{Report, State};
+use decsig_modes::codes::{self, Code};
+use decsig_modes::{Item, Out, Point, View};
+use eframe::egui::{self, Align2, Color32, ColorImage, Pos2, Rect, RichText, Sense, Stroke, Ui, pos2, vec2};
+use std::collections::VecDeque;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver, SyncSender};
+
+/// Seconds between the reception of a symbol and its dot. The analyser needs this time.
+const LAG: f64 = 2.6;
+
+/// Bits that the codes and the string search read.
+const MOST_BITS: usize = 60_000;
+
+/// What the decoder panel shows.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Show {
+    /// The output of the mode itself.
+    Decoder,
+    Strings,
+    Code(Code),
+}
+
+impl Show {
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "strings" => Some(Show::Strings),
+            s => Some(Show::Code(match s {
+                "ascii7" => Code::Ascii7,
+                "ascii" | "ascii8" => Code::Ascii8,
+                "ita1" => Code::Ita1,
+                "ita2" => Code::Ita2,
+                "mtk2" => Code::Mtk2,
+                "ccir476" => Code::Ccir476,
+                "hex" => Code::Hex,
+                "binary" => Code::Binary,
+                _ => return None,
+            })),
+        }
+    }
+}
+
+type Question = (u64, Vec<u8>, Show);
+
+/// Reads the bits on its own thread: a search takes longer than one frame.
+struct Reader {
+    ask: SyncSender<Question>,
+    answer: Receiver<(u64, String, String)>,
+    /// The bits and the choice of the last question.
+    asked: Option<(usize, usize, Show)>,
+    turn: u64,
+    note: String,
+    text: String,
+}
+
+impl Reader {
+    fn new() -> Self {
+        let (ask, questions) = mpsc::sync_channel::<Question>(1);
+        let (tell, answer) = mpsc::channel();
+        std::thread::spawn(move || {
+            for (turn, bits, show) in questions {
+                let (note, text) = match show {
+                    Show::Code(c) => {
+                        let (f, at) = codes::fit(&bits, c);
+                        (f.label(), codes::read(&bits, f, at))
+                    }
+                    _ => {
+                        let h = codes::strings(&bits);
+                        let lines: Vec<String> =
+                            h.iter().map(|h| format!("bit {}  {}\n{}\n", h.at, h.format.label(), h.text.trim())).collect();
+                        (format!("Strings: {} in {} bits", h.len(), bits.len()), lines.join("\n"))
+                    }
+                };
+                if tell.send((turn, note, text)).is_err() {
+                    break;
+                }
+            }
+        });
+        Self { ask, answer, asked: None, turn: 0, note: String::new(), text: String::new() }
+    }
+
+    fn clear(&mut self) {
+        self.turn += 1;
+        self.asked = None;
+        self.note.clear();
+        self.text.clear();
+    }
+
+    /// `total` tells one state of the bits from the next.
+    fn look(&mut self, bits: &VecDeque<u8>, show: Show) {
+        while let Ok((turn, note, text)) = self.answer.try_recv() {
+            if turn == self.turn {
+                (self.note, self.text) = (note, text);
+            }
+        }
+        let sum = bits.iter().rev().take(256).fold(0usize, |a, b| a.wrapping_mul(3).wrapping_add(usize::from(*b)));
+        let now = Some((bits.len(), sum, show));
+        if self.asked.is_some_and(|a| a.2 != show) {
+            self.clear();
+        }
+        if self.asked != now && !bits.is_empty() && self.ask.try_send((self.turn, bits.iter().copied().collect(), show)).is_ok() {
+            self.asked = now;
+        }
+    }
+}
+
+pub struct App {
+    live: Option<Live>,
+    name: String,
+    khz: Option<f64>,
+    rate: f64,
+    iq: bool,
+    status: String,
+    failed: bool,
+    report: Option<Arc<Report>>,
+    centre: f64,
+    cost: f64,
+    view: Option<View>,
+    waterfall: Waterfall,
+    /// The part of the source on show, 0 to 1.
+    span: (f64, f64),
+    drag: Option<f64>,
+    /// Points that wait for their time, and points on show.
+    wait: VecDeque<Point>,
+    dots: VecDeque<Point>,
+    keep: usize,
+    clock: f64,
+    text: String,
+    bits: VecDeque<u8>,
+    /// Bits after the error correction.
+    data: VecDeque<u8>,
+    show: Show,
+    reader: Reader,
+    /// Bits in one frame of the mode, for the raster.
+    frame: usize,
+    rows: VecDeque<Vec<u8>>,
+    p_dots: Picture,
+    p_bits: Picture,
+    p_fax: Picture,
+    acf_cursor: Option<f64>,
+    baud_cursor: Option<f64>,
+    tone_cursor: Option<f64>,
+    kiwi: String,
+    kiwi_khz: String,
+    kiwi_open: bool,
+    shot: Option<(PathBuf, f64)>,
+    asked: bool,
+    frames: VecDeque<f64>,
+}
+
+impl App {
+    pub fn new(cc: &eframe::CreationContext, source: Option<Source>, shot: Option<(PathBuf, f64)>, show: Option<Show>) -> Self {
+        crate::look::apply(&cc.egui_ctx);
+        let mut a = Self {
+            live: None,
+            name: String::new(),
+            khz: None,
+            rate: 0.0,
+            iq: false,
+            status: "Open a file or connect to a KiwiSDR".into(),
+            failed: false,
+            report: None,
+            centre: 0.0,
+            cost: 0.0,
+            view: None,
+            waterfall: Waterfall::new(),
+            span: (0.0, 1.0),
+            drag: None,
+            wait: VecDeque::new(),
+            dots: VecDeque::new(),
+            keep: 2000,
+            clock: 0.0,
+            text: String::new(),
+            bits: VecDeque::new(),
+            data: VecDeque::new(),
+            show: Show::Decoder,
+            reader: Reader::new(),
+            frame: 0,
+            rows: VecDeque::new(),
+            p_dots: Picture::default(),
+            p_bits: Picture::default(),
+            p_fax: Picture::default(),
+            acf_cursor: None,
+            baud_cursor: None,
+            tone_cursor: None,
+            kiwi: String::new(),
+            kiwi_khz: "8453".into(),
+            kiwi_open: false,
+            shot,
+            asked: false,
+            frames: VecDeque::new(),
+        };
+        a.show = show.unwrap_or(Show::Decoder);
+        if let Some(s) = source {
+            a.open(s);
+        }
+        a
+    }
+
+    fn open(&mut self, s: Source) {
+        self.name = match &s {
+            Source::File { path, .. } => path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+            Source::Kiwi { address, .. } => format!("KiwiSDR {address}"),
+        };
+        self.live = None;
+        self.live = Some(Live::start(s, 1.0));
+        self.waterfall.clear();
+        (self.report, self.view, self.khz, self.rate, self.clock) = (None, None, None, 0.0, 0.0);
+        self.clear();
+    }
+
+    fn clear(&mut self) {
+        self.wait.clear();
+        self.dots.clear();
+        self.text.clear();
+        self.bits.clear();
+        self.data.clear();
+        self.reader.clear();
+        self.rows.clear();
+        self.frame = 0;
+    }
+
+    /// Take what is new. Returns the new waterfall rows.
+    fn take(&mut self, dt: f64) -> Vec<Vec<f32>> {
+        let Some(l) = &self.live else { return vec![] };
+        let mut v = l.view();
+        let rows = std::mem::take(&mut v.rows);
+        let points = std::mem::take(&mut v.points);
+        let items = std::mem::take(&mut v.items);
+        let fresh = std::mem::take(&mut v.fresh);
+        if self.rate == 0.0 && v.rate > 0.0 {
+            // Audio has no signal below 0 Hz, and seldom above 5 kHz.
+            self.span = if v.iq { (0.0, 1.0) } else { (0.5, (0.5 + 5000.0 / v.rate).min(1.0)) };
+        }
+        (self.rate, self.iq, self.khz, self.centre, self.cost) = (v.rate, v.iq, v.khz, v.centre, v.cost);
+        (self.failed, self.view) = (v.failed, v.view.or(self.view));
+        self.status.clone_from(&v.status);
+        self.report.clone_from(&v.report);
+        let (now, ended) = (v.now, v.ended);
+        drop(v);
+        if fresh {
+            self.clear();
+        }
+        self.wait.extend(points);
+        items.into_iter().for_each(|i| self.item(i));
+        // The clock of the dots runs with the display, and follows the source slowly.
+        let want = if ended { now } else { now - LAG };
+        self.clock += dt;
+        let e = want - self.clock;
+        self.clock += if e.abs() > 1.0 { e } else { e * 0.02 };
+        while self.wait.front().is_some_and(|p| p.t <= self.clock) {
+            self.dots.extend(self.wait.pop_front());
+        }
+        let extra = self.dots.len().saturating_sub(self.keep);
+        self.dots.drain(..extra);
+        rows
+    }
+
+    fn item(&mut self, i: Item) {
+        match i.out {
+            Out::Text(t) => self.text += &t,
+            Out::Line(l) => {
+                self.text += &format!("{:6.1}  {l}\n", i.t);
+            }
+            Out::Bits(b) => {
+                self.frame = b.len();
+                self.bits.extend(b);
+                let extra = self.bits.len().saturating_sub(self.frame.max(1) * 600);
+                self.bits.drain(..extra / self.frame.max(1) * self.frame.max(1));
+            }
+            Out::Data(b) => {
+                self.data.extend(b);
+                let extra = self.data.len().saturating_sub(MOST_BITS);
+                self.data.drain(..extra);
+            }
+            Out::Row(r) => {
+                self.rows.push_back(r);
+                if self.rows.len() > 1200 {
+                    self.rows.pop_front();
+                }
+            }
+        }
+        if self.text.len() > 20_000 {
+            let mut k = self.text.len() - 15_000;
+            while !self.text.is_char_boundary(k) {
+                k += 1;
+            }
+            self.text.drain(..k);
+        }
+    }
+
+    fn header(&mut self, ui: &mut Ui) {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("DecSIG").color(APP).size(15.0).strong());
+            ui.label(RichText::new(env!("CARGO_PKG_VERSION")).color(DIM));
+            ui.add_space(6.0);
+            if ui.button("Open file").clicked()
+                && let Some(p) = rfd::FileDialog::new().add_filter("Recordings", &["wav", "mp3", "ogg", "flac"]).pick_file()
+            {
+                self.open(Source::File { path: p, kind: Kind::Auto, again: true });
+            }
+            if ui.selectable_label(self.kiwi_open, "KiwiSDR").clicked() {
+                self.kiwi_open = !self.kiwi_open;
+            }
+            if self.kiwi_open {
+                ui.add(egui::TextEdit::singleline(&mut self.kiwi).hint_text("host:port").desired_width(190.0));
+                ui.add(egui::TextEdit::singleline(&mut self.kiwi_khz).desired_width(64.0));
+                ui.label("kHz");
+                if let (true, Ok(khz)) = (ui.button("Connect").clicked() && !self.kiwi.trim().is_empty(), self.kiwi_khz.trim().parse()) {
+                    self.open(Source::Kiwi { address: self.kiwi.trim().into(), khz });
+                }
+            }
+            if let Some(l) = &self.live {
+                let t = l.tune();
+                let c = self.shown_centre();
+                let f = self.khz.map_or(format!("{c:.0} Hz"), |k| format!("{:.3} kHz", k + c / 1000.0));
+                ui.label(RichText::new(f).color(Color32::WHITE).size(15.0).strong());
+                if ui.selectable_label(t.auto, "Auto").on_hover_text("Follow the strongest signal").clicked() {
+                    l.set_tune(Tune { auto: !t.auto, centre: c, width: 3400.0 });
+                }
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let c = if self.failed { BAD } else { DIM };
+                let text = if self.name.is_empty() { self.status.clone() } else { format!("{}: {}", self.name, self.status) };
+                ui.add(egui::Label::new(RichText::new(&text).color(c)).truncate()).on_hover_text(text);
+            });
+        });
+    }
+
+    fn shown_centre(&self) -> f64 {
+        let m = self.report.as_ref().map_or(0.0, |r| r.found.as_ref().map_or(r.measured.centre_hz, |f| f.offset_hz));
+        self.centre + m
+    }
+
+    fn waterfall(&mut self, ui: &mut Ui, rect: Rect, rows: Vec<Vec<f32>>) {
+        let scale = 14.0;
+        let pic = Rect::from_min_max(rect.min, pos2(rect.right(), rect.bottom() - scale));
+        self.waterfall.show(ui, pic, self.span, rows);
+        if self.rate <= 0.0 {
+            return;
+        }
+        let (a, b) = self.span;
+        let hz = |x: f32| (a + (b - a) * f64::from((x - pic.left()) / pic.width()) - 0.5) * self.rate;
+        let x_of = |f: f64| pic.left() + (((f / self.rate + 0.5) - a) / (b - a)) as f32 * pic.width();
+        let p = ui.painter_at(rect);
+        // The frequency scale.
+        let span = (b - a) * self.rate;
+        let step = [50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0, 5000.0, 10_000.0, 20_000.0, 50_000.0]
+            .into_iter()
+            .find(|s| span / s < 14.0)
+            .unwrap_or(100_000.0);
+        let mut f = (hz(pic.left()) / step).ceil() * step;
+        while f < hz(pic.right()) {
+            let x = x_of(f);
+            p.line_segment([pos2(x, pic.bottom()), pos2(x, pic.bottom() + 3.0)], Stroke::new(1.0, DIM));
+            let t = self.khz.map_or(format!("{f:.0}"), |k| format!("{:.1}", k + f / 1000.0));
+            p.text(pos2(x, rect.bottom()), Align2::CENTER_BOTTOM, t, font(9.0), DIM);
+            f += step;
+        }
+        // The channel on show.
+        if let Some(r) = &self.report {
+            let (c, w) =
+                (self.shown_centre(), r.found.as_ref().and_then(|f| decsig_modes::mode(f.mode)).map_or(r.measured.width_hz, |m| m.width));
+            let col = state_colour(r.state);
+            for e in [c - w / 2.0, c + w / 2.0] {
+                p.line_segment([pos2(x_of(e), pic.top()), pos2(x_of(e), pic.bottom())], Stroke::new(1.0, col.gamma_multiply(0.8)));
+            }
+            let bar = Rect::from_x_y_ranges(x_of(c - w / 2.0)..=x_of(c + w / 2.0), pic.top()..=pic.top() + 3.0);
+            p.rect_filled(bar, 0.0, col);
+            let name = r.top().map_or("unknown", |t| t.entry.name.as_str());
+            let g = p.layout_no_wrap(name.to_string(), font(11.0), col);
+            let at = pos2(
+                (x_of(c) - g.size().x / 2.0).clamp(pic.left() + 90.0, (pic.right() - g.size().x - 4.0).max(pic.left() + 90.0)),
+                pic.top() + 5.0,
+            );
+            p.rect_filled(Rect::from_min_size(at, g.size()).expand2(vec2(4.0, 1.0)), 0.0, WELL);
+            p.galley(at, g, col);
+        }
+        title(&p, pic, "WATERFALL");
+        let hit = ui.interact(pic, ui.id().with("waterfall"), Sense::click_and_drag());
+        if let Some(q) = hit.hover_pos() {
+            p.line_segment([pos2(q.x, pic.top()), pos2(q.x, pic.bottom())], Stroke::new(1.0, Color32::from_white_alpha(70)));
+            let f = hz(q.x);
+            let t = self.khz.map_or(format!("{f:.0} Hz"), |k| format!("{:.3} kHz", k + f / 1000.0));
+            p.text(pic.right_top() + vec2(-5.0, 2.0), Align2::RIGHT_TOP, t, font(11.0), Color32::WHITE);
+            let wheel = ui.input(|i| i.smooth_scroll_delta().y);
+            if wheel != 0.0 {
+                let at = f / self.rate + 0.5;
+                let k = (-f64::from(wheel) / 200.0).exp();
+                let w = ((b - a) * k).clamp(200.0 / self.rate, 1.0);
+                let s = (at - (at - a) / (b - a) * w).clamp(0.0, 1.0 - w);
+                self.span = (s, s + w);
+            }
+        }
+        if hit.drag_started() {
+            self.drag = ui.input(|i| i.pointer.press_origin()).map(|q| hz(q.x));
+        }
+        if let (Some(from), Some(q)) = (self.drag, hit.interact_pointer_pos()) {
+            let r = Rect::from_x_y_ranges(x_of(from).min(q.x)..=x_of(from).max(q.x), pic.y_range());
+            p.rect_filled(r, 0.0, Color32::from_white_alpha(30));
+            if hit.drag_stopped() {
+                self.drag = None;
+                let to = hz(q.x);
+                if let Some(l) = &self.live {
+                    l.set_tune(Tune { centre: (from + to) / 2.0, width: (to - from).abs().max(100.0), auto: false });
+                }
+            }
+        }
+        if let (true, Some(q), Some(l)) = (hit.clicked(), hit.interact_pointer_pos(), &self.live) {
+            l.pick(hz(q.x));
+        }
+    }
+
+    fn result(&self, ui: &mut Ui) {
+        head(ui, "RESULT");
+        let Some(r) = &self.report else {
+            ui.label(RichText::new(if self.live.is_some() { "First look at 3 s" } else { "No signal" }).color(DIM));
+            return;
+        };
+        let col = state_colour(r.state);
+        ui.horizontal(|ui| {
+            let n = r.top().map_or("Unknown", |t| t.entry.name.as_str());
+            ui.add(egui::Label::new(RichText::new(n).color(col).size(16.0).strong()).truncate());
+        });
+        let score = r.top().map_or(0.0, |t| t.score);
+        let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), 7.0), Sense::hover());
+        ui.painter().rect_filled(bar, 0.0, Color32::from_gray(51));
+        ui.painter().rect_filled(Rect::from_min_size(bar.min, vec2(bar.width() * score, 7.0)), 0.0, col);
+        let m = &r.measured;
+        let detail = r.found.as_ref().map_or_else(|| format!("{:.0} Hz wide", m.width_hz), |f| f.detail.clone());
+        ui.label(RichText::new(format!("{} {:.0} %", r.state.word(), score * 100.0)).color(col));
+        ui.add(egui::Label::new(RichText::new(detail).color(TEXT)).truncate());
+        if let Some(t) = r.top() {
+            ui.label(RichText::new(&t.why).color(DIM).size(11.0));
+        }
+        ui.add_space(2.0);
+        let skip = usize::from(r.top().is_some());
+        for c in r.candidates.iter().skip(skip).take(4) {
+            ui.horizontal(|ui| {
+                let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 14.0), Sense::hover());
+                let p = ui.painter_at(rect);
+                let g = p.layout_no_wrap(c.why.clone(), font(10.0), if c.state == State::Unknown { DIM } else { WARN });
+                let x = (rect.right() - g.size().x).max(rect.left() + 130.0);
+                let left = Rect::from_min_max(rect.min, pos2(x - 6.0, rect.max.y));
+                ui.painter_at(left).text(rect.left_center(), Align2::LEFT_CENTER, &c.entry.name, font(11.0), TEXT);
+                p.galley(pos2(x, rect.center().y - g.size().y / 2.0), g, DIM);
+            });
+        }
+        ui.add_space(2.0);
+        ui.label(RichText::new(format!("Width {:.0} Hz   SNR {:.0} dB in 3 kHz", m.width_hz, m.snr_db)).color(DIM).size(11.0));
+    }
+
+    fn symbols(&mut self, ui: &mut Ui, rect: Rect) {
+        let (r, size) = snap(ui.ctx(), rect);
+        let [w, h] = size;
+        let mut d = Dots::new(size);
+        let k = ui.ctx().pixels_per_point();
+        let title_text;
+        match self.view {
+            Some(View::Eye) => {
+                title_text = "TONE EYE 60 Hz";
+                let top = 20.0 * k;
+                let room = h as f32 - top;
+                for t in [-1.0f32, 0.0, 1.0] {
+                    d.hline((top + room * (0.5 - t * 0.38)) as usize, AXIS);
+                }
+                for p in &self.dots {
+                    d.dot(p.v.im / 2.0 * w as f32, top + room * (0.5 - p.v.re * 0.38));
+                }
+            }
+            Some(View::Envelope) => {
+                title_text = "KEY ENVELOPE 60 Hz";
+                let top = 20.0 * k;
+                let room = h as f32 - top - 4.0 * k;
+                d.hline((top + room) as usize, AXIS);
+                // The last 6 seconds, the newest at the right.
+                for p in &self.dots {
+                    let x = 1.0 - (self.clock - p.t) as f32 / 6.0;
+                    d.dot(x * w as f32, top + room * (1.0 - p.v.re.min(1.1) / 1.1));
+                }
+            }
+            Some(View::Picture) => {
+                title_text = "PICTURE";
+                let n = self.rows.len();
+                for y in 0..h {
+                    // The newest line is at the bottom.
+                    let Some(row) = (n + y).checked_sub(h).and_then(|i| self.rows.get(i)) else { continue };
+                    for x in 0..w {
+                        let (a, b) = (x * row.len() / w, ((x + 1) * row.len() / w).max(x * row.len() / w + 1));
+                        let s: u32 = row[a..b.min(row.len())].iter().map(|v| u32::from(*v)).sum();
+                        d.image.pixels[y * w + x] = Color32::from_gray((s / (b.min(row.len()) - a).max(1) as u32) as u8);
+                    }
+                }
+            }
+            _ => {
+                title_text = "SYMBOLS 60 Hz";
+                let s = w.min(h) as f32 * 0.36;
+                let (cx, cy) = (w as f32 / 2.0, h as f32 / 2.0);
+                d.vline(cx as usize, AXIS);
+                d.hline(cy as usize, AXIS);
+                for p in &self.dots {
+                    d.dot(cx + p.v.re * s, cy - p.v.im * s);
+                }
+            }
+        }
+        self.p_dots.show(ui, r, d.finish());
+        let p = ui.painter_at(rect);
+        title(&p, rect, title_text);
+        if self.view.is_some_and(|v| v == View::Constellation) {
+            p.text(rect.right_top() + vec2(-5.0, 2.0), Align2::RIGHT_TOP, format!("last {}", self.keep), font(10.0), DIM);
+        }
+        let hit = ui.interact(rect, ui.id().with("symbols"), Sense::hover());
+        if hit.hovered() {
+            let w = ui.input(|i| i.smooth_scroll_delta().y);
+            if w != 0.0 {
+                self.keep = ((self.keep as f32 * (w / 200.0).exp()).round() as usize).clamp(100, 6000);
+            }
+        }
+        hit.on_hover_text("Turn the wheel to change the number of symbols (100 to 6000)");
+    }
+
+    /// The expected value of the first name, and of the next ones that have one.
+    fn marks(&self, unit: &str, f: impl Fn(&decsig_engine::Entry) -> Option<f64>) -> Vec<Mark> {
+        let Some(r) = &self.report else { return vec![] };
+        let Some(t) = r.top() else { return vec![] };
+        let found = r.found.as_ref().filter(|f| f.baud > 0.0 && unit == "Bd").map(|f| f.baud);
+        found
+            .or_else(|| f(t.entry))
+            .map(|v| {
+                let v2 = format!("{v:.2}");
+                Mark {
+                    at: v,
+                    label: format!("{} {} {unit}", short(&t.entry.name), v2.trim_end_matches('0').trim_end_matches('.')),
+                    strong: r.state == State::Proved,
+                }
+            })
+            .into_iter()
+            .collect()
+    }
+
+    fn acf(&mut self, ui: &mut Ui, rect: Rect) {
+        let r = self.report.clone();
+        let mut marks = self.marks("ms", |e| e.frame_ms);
+        // The repeats of the frame get a line too, with no label.
+        if let Some(m) = marks.first().map(|m| (m.at, m.strong)) {
+            let mut k = 2.0;
+            while m.0 * k <= ACF_MS {
+                marks.push(Mark { at: m.0 * k, label: String::new(), strong: m.1 });
+                k += 1.0;
+            }
+        }
+        // Lags below 5 ms are the shape of the spectrum only.
+        let v: Vec<f32> =
+            r.as_ref().map(|r| r.measured.acf.iter().enumerate().map(|(i, v)| if i < 60 { 0.0 } else { *v }).collect()).unwrap_or_default();
+        let top = v.iter().copied().fold(0.15, f32::max) * 1.08;
+        let g = Graph {
+            title: "AUTOCORRELATION",
+            values: &v,
+            scale: (0.0, ACF_MS),
+            top,
+            unit: "ms",
+            marks,
+            cursor: self.acf_cursor,
+            digits: 2,
+        };
+        set(&mut self.acf_cursor, g.show(ui, rect));
+    }
+
+    fn baud(&mut self, ui: &mut Ui, rect: Rect) {
+        let r = self.report.clone();
+        let marks = self.marks("Bd", |e| e.baud.first().copied());
+        // Slow modes need a finer scale.
+        let end = match marks.first().map(|m| m.at) {
+            Some(b) if b < 60.0 => 150.0,
+            Some(b) if b < 250.0 => 600.0,
+            _ => BAUD_MAX,
+        };
+        let v: &[f32] = r.as_ref().map_or(&[], |r| {
+            let n = (end / r.measured.line_hz) as usize;
+            &r.measured.lines[..n.min(r.measured.lines.len())]
+        });
+        let from = (v.len() as f64 * 8.0 / end) as usize;
+        let v: Vec<f32> = v.iter().enumerate().map(|(i, v)| if i < from { 0.0 } else { *v }).collect();
+        let top = v.iter().copied().fold(12.0, f32::max) * 1.08;
+        let g = Graph { title: "BAUD LINES", values: &v, scale: (0.0, end), top, unit: "Hz", marks, cursor: self.baud_cursor, digits: 1 };
+        set(&mut self.baud_cursor, g.show(ui, rect));
+    }
+
+    fn tones(&mut self, ui: &mut Ui, rect: Rect) {
+        let r = self.report.clone();
+        let v: &[f32] = r.as_ref().map_or(&[], |r| &r.measured.tones);
+        let top = v.iter().copied().fold(0.01, f32::max) * 1.08;
+        let g = Graph {
+            title: "TONES",
+            values: v,
+            scale: (-1500.0, 1500.0),
+            top,
+            unit: "Hz",
+            marks: vec![],
+            cursor: self.tone_cursor,
+            digits: 0,
+        };
+        set(&mut self.tone_cursor, g.show(ui, rect));
+    }
+
+    fn raster(&mut self, ui: &mut Ui, rect: Rect) {
+        let p = ui.painter_at(rect);
+        p.rect_filled(rect, 0.0, WELL);
+        let inner = Rect::from_min_max(rect.min + vec2(4.0, 18.0), rect.max - vec2(4.0, 3.0));
+        let (r, [w, h]) = snap(ui.ctx(), inner);
+        let mut note = String::new();
+        if self.frame > 0 && !self.bits.is_empty() {
+            // Whole pixels for each bit, so that no bit is lost.
+            let q = (w / self.frame).clamp(1, 4);
+            let lines = self.bits.len() / self.frame;
+            let first = lines.saturating_sub(h / q);
+            let mut img = ColorImage::filled([w, h], WELL);
+            for y in 0..h.min((lines - first) * q) {
+                for x in 0..w.min(self.frame * q) {
+                    if self.bits[(first + y / q) * self.frame + x / q] == 1 {
+                        img.pixels[y * w + x] = Color32::from_rgb(140, 185, 255);
+                    }
+                }
+            }
+            self.p_bits.show(ui, r, img);
+            note = format!("{} bits a row, one frame", self.frame);
+        } else if !self.rows.is_empty() {
+            let mut img = ColorImage::filled([w, h], WELL);
+            let n = self.rows.len();
+            for y in 0..h.min(n) {
+                let row = &self.rows[n.saturating_sub(h) + y];
+                for x in 0..w.min(row.len()) {
+                    img.pixels[y * w + x] = Color32::from_gray(row[x]);
+                }
+            }
+            self.p_fax.show(ui, r, img);
+            note = format!("{n} picture lines");
+        } else {
+            p.text(
+                inner.center(),
+                Align2::CENTER_CENTER,
+                if self.text.is_empty() { "No bits yet" } else { "This mode gives text, not raw bits" },
+                font(11.0),
+                DIM,
+            );
+        }
+        title(&p, rect, "BIT RASTER");
+        p.text(rect.right_top() + vec2(-5.0, 2.0), Align2::RIGHT_TOP, note, font(10.0), DIM);
+    }
+
+    fn card(&self, ui: &mut Ui) {
+        head(ui, "MODE CARD");
+        let Some(e) = self.report.as_ref().and_then(|r| r.top()).map(|t| t.entry) else {
+            ui.label(RichText::new("No name yet").color(DIM));
+            return;
+        };
+        ui.label(RichText::new(&e.description).color(TEXT).size(11.0));
+        ui.label(RichText::new(format!("Users: {}", e.users)).color(DIM).size(11.0));
+        ui.label(RichText::new(format!("{}, {:.0} Hz", e.modulation, e.width_hz)).color(DIM).size(11.0));
+        ui.hyperlink_to(RichText::new("Signal Identification Wiki").size(11.0), &e.wiki);
+    }
+
+    fn decoder(&mut self, ui: &mut Ui) {
+        let mut show = self.show;
+        let mut copy = false;
+        ui.horizontal(|ui| {
+            head(ui, "DECODER");
+            let name = |s: Show| match s {
+                Show::Decoder => "Mode output",
+                Show::Strings => "Find strings",
+                Show::Code(c) => c.name(),
+            };
+            egui::ComboBox::from_id_salt("code").selected_text(name(show)).height(300.0).show_ui(ui, |ui| {
+                for s in [Show::Decoder, Show::Strings].into_iter().chain(codes::ALL.map(|c| Show::Code(c.0))) {
+                    ui.selectable_value(&mut show, s, name(s));
+                }
+            });
+            copy = ui.small_button("Copy").clicked();
+        });
+        self.show = show;
+        let corrected = !self.data.is_empty();
+        let bits = if corrected { &self.data } else { &self.bits };
+        // With no text of its own, the mode output shows the strings.
+        let raw = self.text.is_empty() && !bits.is_empty();
+        let read = raw || show != Show::Decoder;
+        if read {
+            self.reader.look(bits, show);
+        }
+        let mut note = String::new();
+        if read && bits.is_empty() {
+            note = if self.text.is_empty() { "No bits yet".into() } else { "This mode gives text, not raw bits".into() };
+        } else if read {
+            let from = if corrected { "after error correction" } else { "raw bits, before error correction" };
+            note = format!("{}\n{}", self.reader.note, from);
+            if show == Show::Decoder && self.reader.text.is_empty() && !self.reader.note.is_empty() {
+                note += "\nNo readable text: probably encrypted, idle or not corrected.";
+            }
+        } else if self.text.is_empty() {
+            note = if self.rows.is_empty() { "No output yet" } else { "The picture is in the views at the left" }.into();
+        }
+        let text = if read && !bits.is_empty() { &self.reader.text } else { &self.text };
+        if copy {
+            ui.ctx().copy_text(text.clone());
+        }
+        if !note.is_empty() {
+            ui.label(RichText::new(note).color(DIM).size(11.0));
+        }
+        // The window draws only the end of a long text.
+        let mut from = text.len().saturating_sub(12_000);
+        while !text.is_char_boundary(from) {
+            from += 1;
+        }
+        egui::ScrollArea::vertical().stick_to_bottom(true).auto_shrink(false).show(ui, |ui| {
+            ui.add(egui::Label::new(RichText::new(&text[from..]).color(TEXT).size(11.0)).wrap());
+        });
+    }
+
+    fn screenshot(&mut self, ctx: &egui::Context) {
+        let Some((path, after)) = &self.shot else { return };
+        if !self.asked && ctx.input(|i| i.time) > *after {
+            self.asked = true;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::default()));
+        }
+        let img = ctx.input(|i| {
+            i.events.iter().find_map(|e| if let egui::Event::Screenshot { image, .. } = e { Some(image.clone()) } else { None })
+        });
+        if let Some(i) = img {
+            // A plain picture file, with the frame rate next to it.
+            let [w, h] = i.size;
+            let mut o = format!("P6\n{w} {h}\n255\n").into_bytes();
+            i.pixels.iter().for_each(|p| o.extend([p.r(), p.g(), p.b()]));
+            let _ = std::fs::write(path, o);
+            let t = &self.frames;
+            let fps = (t.len() as f64 - 1.0) / (t.back().unwrap_or(&1.0) - t.front().unwrap_or(&0.0)).max(1e-3);
+            let _ = std::fs::write(
+                path.with_extension("txt"),
+                format!(
+                    "{fps:.1} frames a second, {:.2} s a look, {} dots, {} wait\n{}{}\n{}",
+                    self.cost,
+                    self.dots.len(),
+                    self.wait.len(),
+                    self.text,
+                    self.reader.note,
+                    self.reader.text
+                ),
+            );
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+    }
+}
+
+fn state_colour(s: State) -> Color32 {
+    match s {
+        State::Proved => GOOD,
+        State::Probable => WARN,
+        State::Unknown => BAD,
+    }
+}
+
+fn short(n: &str) -> &str {
+    n.split(" (").next().unwrap_or(n)
+}
+
+fn set(c: &mut Option<f64>, v: Option<f64>) {
+    if let Some(v) = v {
+        *c = (!v.is_nan()).then_some(v);
+    }
+}
+
+fn head(ui: &mut Ui, t: &str) {
+    ui.label(RichText::new(t).color(HEAD).size(11.0).strong());
+}
+
+fn title(p: &egui::Painter, r: Rect, t: &str) {
+    let g = p.layout_no_wrap(t.into(), font(11.0), HEAD);
+    let at = r.min + vec2(5.0, 2.0);
+    p.rect_filled(Rect::from_min_size(at, g.size()).expand2(vec2(3.0, 0.0)), 0.0, WELL);
+    p.galley(at, g, HEAD);
+}
+
+fn inside(ui: &mut Ui, r: Rect, f: impl FnOnce(&mut Ui)) {
+    let mut u = ui.new_child(egui::UiBuilder::new().max_rect(r.shrink2(vec2(8.0, 5.0))).layout(egui::Layout::top_down(egui::Align::Min)));
+    u.set_clip_rect(r.intersect(ui.clip_rect()));
+    f(&mut u);
+}
+
+impl eframe::App for App {
+    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        // 60 pictures a second, also on a faster screen. egui takes one frame (16.7 ms) off
+        // this time, and the rest ends a little before the next refresh.
+        ctx.request_repaint_after(std::time::Duration::from_micros(31_100));
+        let (dt, time) = ctx.input(|i| (f64::from(i.unstable_dt), i.time));
+        self.frames.push_back(time);
+        if self.frames.len() > 240 {
+            self.frames.pop_front();
+        }
+        let rows = self.take(dt.min(0.25));
+        egui::Panel::top("head")
+            .frame(egui::Frame::new().fill(BAR).inner_margin(egui::Margin::symmetric(8, 5)))
+            .show(ui, |ui| self.header(ui));
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(LINE)).show(ui, |ui| {
+            // Four columns: three views and a wider text column. Three rows.
+            let full = ui.max_rect();
+            let gap = 1.0;
+            let text_w = (full.width() * 0.29).clamp(300.0, 460.0);
+            let left = full.width() - text_w;
+            let (h1, h2) = (full.height() * 0.36, full.height() * 0.32);
+            let xs = [0.0, left / 3.0, left * 2.0 / 3.0, left, full.width()];
+            let ys = [0.0, h1, h1 + h2, full.height()];
+            let cell = |x0: usize, x1: usize, y: usize| {
+                let a: Pos2 = full.min + vec2(xs[x0], ys[y] + if y > 0 { gap } else { 0.0 });
+                let b: Pos2 = full.min + vec2(xs[x1] - if x1 < 4 { gap } else { 0.0 }, ys[y + 1]);
+                Rect::from_min_max(a, b)
+            };
+            for y in 0..3 {
+                ui.painter().rect_filled(cell(3, 4, y), 0.0, crate::look::PANEL);
+            }
+            ui.painter().rect_filled(cell(0, 3, 0), 0.0, crate::look::PANEL);
+            self.waterfall(ui, cell(0, 3, 0), rows);
+            inside(ui, cell(3, 4, 0), |ui| self.result(ui));
+            self.symbols(ui, cell(0, 1, 1));
+            self.acf(ui, cell(1, 2, 1));
+            self.baud(ui, cell(2, 3, 1));
+            inside(ui, cell(3, 4, 1), |ui| self.card(ui));
+            self.tones(ui, cell(0, 1, 2));
+            self.raster(ui, cell(1, 3, 2));
+            {
+                let r = cell(3, 4, 2);
+                inside(ui, r, |ui| self.decoder(ui));
+            }
+        });
+        let _ = SELECT;
+        self.screenshot(&ctx);
+    }
+}

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "apps/decsig-cli"]
+members = ["crates/*", "apps/*"]
 
 [workspace.package]
 version = "0.0.1"
@@ -23,3 +23,8 @@ opt-level = 2
 [profile.release]
 debug = "line-tables-only"
 lto = "thin"
+
+[workspace.lints.clippy]
+# Index loops and plain chunks are clear in signal code.
+chunks_exact_to_as_chunks = "allow"
+needless_range_loop = "allow"

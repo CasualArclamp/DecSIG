@@ -6,6 +6,7 @@ use decsig_dsp::file::{Kind, Recording, read, write_audio};
 use decsig_dsp::{C32, FS, Rng, channel, spec};
 use decsig_engine::identify::{AUDIO_CENTRES, identify, name};
 use decsig_engine::{Report, State, measure};
+use decsig_modes::codes::{self, Code};
 use decsig_modes::{Found, Out, all, mode};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -13,11 +14,15 @@ use std::process::ExitCode;
 const HELP: &str = "decsig: name and decode HF signals
 
   decsig identify FILE [--centre HZ] [--width HZ] [--start S] [--seconds S]
-                       [--iq | --audio] [--json] [--mode ID]
+                       [--iq | --audio] [--json] [--mode ID] [--code CODE]
+  decsig bits FILE [--code CODE]   read a text file of 0 and 1
   decsig score FILE...             one line for each file
   decsig make MODE FILE.wav [--seconds S] [--snr DB] [--channel KEY] [--seed N]
   decsig curve [MODE...] [--channel KEY] [--snr A,B,C] [--seconds S] [--runs N]
   decsig modes                     the modes and the channels
+
+CODE is strings (search for readable text), ascii7, ascii, ita1, ita2, mtk2,
+ccir476, hex or binary.
 
 FILE is WAV, FLAC, MP3 or Ogg. The SNR is in 3 kHz.";
 
@@ -65,11 +70,13 @@ fn cut(r: &mut Recording, start: f64, seconds: f64) {
 fn text(f: &Found) -> String {
     let mut s = String::new();
     let mut rows = 0;
+    let corrected = f.items.iter().any(|i| matches!(i.out, Out::Data(_)));
     for i in &f.items {
         match &i.out {
             Out::Text(t) => s += t,
             Out::Line(l) => s += &format!("{:7.1} s  {l}\n", i.t),
-            Out::Bits(b) => s += &format!("{:7.1} s  {}\n", i.t, b.iter().map(|b| char::from(b'0' + b)).collect::<String>()),
+            Out::Bits(_) if corrected => {}
+            Out::Bits(b) | Out::Data(b) => s += &format!("{:7.1} s  {}\n", i.t, b.iter().map(|b| char::from(b'0' + b)).collect::<String>()),
             Out::Row(_) => rows += 1,
         }
     }
@@ -78,6 +85,41 @@ fn text(f: &Found) -> String {
     }
     s
 }
+
+/// The bits of a mode, after the error correction when there is one.
+fn bits(f: &Found) -> Vec<u8> {
+    let data: Vec<u8> = f.items.iter().filter_map(|i| if let Out::Data(b) = &i.out { Some(b.clone()) } else { None }).flatten().collect();
+    if data.is_empty() {
+        f.items.iter().filter_map(|i| if let Out::Bits(b) = &i.out { Some(b.clone()) } else { None }).flatten().collect()
+    } else {
+        data
+    }
+}
+
+fn decode(b: &[u8], code: &str) -> Result<String, String> {
+    if code == "strings" {
+        let h = codes::strings(b);
+        let mut s = format!("Strings: {} in {} bits\n", h.len(), b.len());
+        for h in h {
+            s += &format!("bit {} ({}):\n{}\n", h.at, h.format.label(), h.text.trim());
+        }
+        return Ok(s);
+    }
+    let (_, code) = NAMES.iter().find(|n| n.0 == code).ok_or_else(|| format!("no code {code}"))?;
+    let (f, at) = codes::fit(b, *code);
+    Ok(format!("{}, from bit {at}\n{}\n", f.label(), codes::read(b, f, at)))
+}
+
+const NAMES: [(&str, Code); 8] = [
+    ("ascii7", Code::Ascii7),
+    ("ascii", Code::Ascii8),
+    ("ita1", Code::Ita1),
+    ("ita2", Code::Ita2),
+    ("mtk2", Code::Mtk2),
+    ("ccir476", Code::Ccir476),
+    ("hex", Code::Hex),
+    ("binary", Code::Binary),
+];
 
 fn json(r: &Report, centre: f64) -> serde_json::Value {
     let c: Vec<_> = r
@@ -116,11 +158,18 @@ fn command(mut a: Args) -> Result<(), String> {
         return Ok(());
     }
     let what = a.0.remove(0);
-    let kind = if a.flag("--iq") { Kind::Iq } else if a.flag("--audio") { Kind::Audio } else { Kind::Auto };
+    let kind = if a.flag("--iq") {
+        Kind::Iq
+    } else if a.flag("--audio") {
+        Kind::Audio
+    } else {
+        Kind::Auto
+    };
     match what.as_str() {
         "identify" => {
             let (centre, width) = (a.number("--centre")?, a.number("--width")?);
             let (start, seconds) = (a.number("--start")?.unwrap_or(0.0), a.number("--seconds")?.unwrap_or(60.0));
+            let code = a.value("--code")?;
             let (as_json, only) = (a.flag("--json"), a.value("--mode")?);
             let file = a.0.first().ok_or("name a file")?;
             let mut r = read(Path::new(file), kind)?;
@@ -152,12 +201,23 @@ fn command(mut a: Args) -> Result<(), String> {
                 println!("  {:>3.0} %  {:28} {}", c.score * 100.0, c.entry.name, c.why);
             }
             if let Some(f) = &rep.found {
-                println!("{}\n{}", f.detail, text(f));
+                match &code {
+                    Some(c) => println!("{}\n{}", f.detail, decode(&bits(f), c)?),
+                    None => println!("{}\n{}", f.detail, text(f)),
+                }
             }
+        }
+        "bits" => {
+            let code = a.value("--code")?.unwrap_or("strings".into());
+            let file = a.0.first().ok_or("name a file")?;
+            let t = std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
+            let b: Vec<u8> = t.bytes().filter(|c| matches!(c, b'0' | b'1')).map(|c| c - b'0').collect();
+            print!("{}", decode(&b, &code)?);
         }
         "score" => {
             for f in &a.0 {
-                let short: String = Path::new(f).file_name().map(|n| n.to_string_lossy().chars().skip(9).take(44).collect()).unwrap_or_default();
+                let short: String =
+                    Path::new(f).file_name().map(|n| n.to_string_lossy().chars().skip(9).take(44).collect()).unwrap_or_default();
                 let mut r = match read(Path::new(f), kind) {
                     Ok(r) => r,
                     Err(e) => {
@@ -187,7 +247,8 @@ fn command(mut a: Args) -> Result<(), String> {
         "curve" => {
             let key = a.value("--channel")?.unwrap_or("awgn".into());
             let ch = model(&key).ok_or("no such channel")?;
-            let snrs: Vec<f32> = a.value("--snr")?.unwrap_or("-10,-5,0,5,10".into()).split(',').filter_map(|v| v.trim().parse().ok()).collect();
+            let snrs: Vec<f32> =
+                a.value("--snr")?.unwrap_or("-10,-5,0,5,10".into()).split(',').filter_map(|v| v.trim().parse().ok()).collect();
             let (secs, runs) = (a.number("--seconds")?.unwrap_or(10.0), a.number("--runs")?.unwrap_or(20.0) as u64);
             print!("{:12}", format!("{key} {secs:.0} s"));
             snrs.iter().for_each(|s| print!("{s:>15} dB"));

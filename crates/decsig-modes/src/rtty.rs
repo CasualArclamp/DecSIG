@@ -5,8 +5,8 @@ use crate::fsk::{eye, find_pair, level};
 use crate::{Found, Item, Out, View};
 use decsig_dsp::{C32, FS, Rng, fsk};
 
-const LTRS: &[u8; 32] = b"\0E\nA SIU\rDRJNFCKTZLWHYPQOBG\0MXV\0";
-const FIGS: &[u8; 32] = b"\x003\n- '87\r$4\x07,!:(5\")2#6019?&\0./;\0";
+pub(crate) const LTRS: &[u8; 32] = b"\0E\nA SIU\rDRJNFCKTZLWHYPQOBG\0MXV\0";
+pub(crate) const FIGS: &[u8; 32] = b"\x003\n- '87\r$4\x07,!:(5\")2#6019?&\0./;\0";
 
 /// Baud and shift pairs in common use.
 const KINDS: [(f64, f64); 8] =
@@ -121,17 +121,26 @@ pub fn test(x: &[C32]) -> Option<Found> {
             let share = r.good as f32 / r.total.max(1) as f32;
             // Characters that carry nothing (all one code) prove nothing.
             let kinds = (0..32).filter(|c| r.chars.iter().any(|v| v.1 == *c)).count();
+            // One code many times is a tone call or a bit pattern. The letter shift is a usual idle code.
+            let most = (0..31).map(|c| r.chars.iter().filter(|v| v.1 == c).count()).max().unwrap_or(0);
+            let varied = 5 * most <= 3 * r.chars.iter().filter(|v| v.1 != 31).count();
             let fill = r.good as f64 * 7.0 / baud / (x.len() as f64 / FS);
-            if r.good < 15 || share < 0.85 || kinds < 4 || fill < 0.3 {
+            // Continuous text starts a character each 7.5 bits. A synchronous signal does not.
+            let step = |w: &[(f64, u8)]| ((w[1].0 - w[0].0) * baud - 7.5).abs() < 0.2;
+            let chain = r.chars.windows(2).filter(|w| step(w)).count() as f32 / r.chars.len().max(2) as f32;
+            if r.good < 15 || share < if chain > 0.5 { 0.75 } else { 0.85 } || kinds < 4 || fill < 0.3 {
                 continue;
             }
+            // A signal that starts inside a character gives false ones first, and one of them
+            // can look like a shift to figures. The text starts where 6 steps in a row agree.
+            let first = r.chars.windows(7).take(40).position(|w| w.windows(2).all(step)).unwrap_or(0);
             let score = share * fill as f32;
             if best.as_ref().is_none_or(|b| score > b.0) {
                 best = Some((
                     score,
                     Found {
                         mode: "rtty",
-                        proved: share > 0.92 && r.good >= 25 && kinds >= 6,
+                        proved: (share > 0.92 || share > 0.8 && chain > 0.55) && r.good >= 25 && kinds >= 6 && varied,
                         quality: share,
                         why: format!("{} of {} start and stop bits agree", r.good, r.total),
                         offset_hz: f,
@@ -139,7 +148,7 @@ pub fn test(x: &[C32]) -> Option<Found> {
                         detail: format!("{baud} Bd, {shift} Hz shift{}", if sign < 0.0 { ", inverted" } else { "" }),
                         view: View::Eye,
                         points: eye(&d, r.first, baud),
-                        items: text(&r.chars),
+                        items: text(&r.chars[first..]),
                     },
                 ));
             }

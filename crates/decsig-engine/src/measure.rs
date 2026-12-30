@@ -45,7 +45,8 @@ pub fn band(p: &[f32], bin_hz: f64) -> Option<(usize, usize, f32)> {
     // The noise is not flat: ask for 3 dB, or for less when nothing stands out.
     let limit = (floor * 2.2).min(top * 0.5);
     let gap = (150.0 / bin_hz) as usize;
-    let (mut best, mut now): (Option<(f32, usize, usize)>, Option<(f32, usize, usize)>) = (None, None);
+    type Band = Option<(f32, usize, usize)>;
+    let (mut best, mut now): (Band, Band) = (None, None);
     for (i, v) in s.iter().enumerate() {
         if *v > limit {
             now = Some(match now {
@@ -114,7 +115,9 @@ impl Measured {
         let c = baud / self.line_hz.max(1e-9);
         let r = (c * 4e-4).max(1.5);
         let a = (c - r).max(0.0) as usize;
-        self.lines.get(a..=((c + r) as usize).min(self.lines.len().saturating_sub(1))).map_or(0.0, |v| v.iter().copied().fold(0.0, f32::max))
+        self.lines
+            .get(a..=((c + r) as usize).min(self.lines.len().saturating_sub(1)))
+            .map_or(0.0, |v| v.iter().copied().fold(0.0, f32::max))
     }
 
     /// The height of the autocorrelation at a lag, and the level round it.

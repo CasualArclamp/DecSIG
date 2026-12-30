@@ -53,7 +53,13 @@ impl Report {
 /// Compare the library values of a mode with the measurement.
 fn compare(e: &Entry, m: &Measured) -> (f32, bool, String) {
     let ratio = (m.width_hz / e.width_hz).max(e.width_hz / m.width_hz.max(1.0));
-    let width = if ratio < 1.25 { 1.0 } else if ratio < 1.6 { 0.5 } else { 0.0 };
+    let width = if ratio < 1.25 {
+        1.0
+    } else if ratio < 1.6 {
+        0.5
+    } else {
+        0.0
+    };
     let mut parts = vec![width * 0.3f32];
     let mut against = if width == 0.0 { format!("width {:.0} Hz", m.width_hz) } else { String::new() };
     let (mut hard, mut agree) = (0, 0);
@@ -108,7 +114,7 @@ pub fn identify(x: &[C32], hints: &[f64]) -> Report {
                 let (measured, centres) = (&measured, &centres);
                 let job = s.spawn(move || {
                     // Only the wide modes need more than one centre: the others search for it.
-                    let n = if m.width > 2100.0 { centres.len() } else { 1 };
+                    let n = if m.width > 1000.0 { centres.len() } else { 1 };
                     centres[..n]
                         .iter()
                         .filter_map(|c| try_mode(x, m.id, *c, measured.width_hz))
@@ -126,7 +132,12 @@ pub fn identify(x: &[C32], hints: &[f64]) -> Report {
             let found = tests.iter().find(|t| t.0 == e.id).and_then(|t| t.1.clone());
             let testable = tests.iter().any(|t| t.0 == e.id);
             let c = match &found {
-                Some(f) if f.proved => Candidate { entry: e, score: 0.9 + 0.1 * f.quality * if matches!(e.id.as_str(), "psk31" | "cw") { 0.4 } else { 1.0 }, state: State::Proved, why: f.why.clone() },
+                Some(f) if f.proved => Candidate {
+                    entry: e,
+                    score: 0.9 + 0.1 * f.quality * if matches!(e.id.as_str(), "psk31" | "cw") { 0.4 } else { 1.0 },
+                    state: State::Proved,
+                    why: f.why.clone(),
+                },
                 Some(f) => Candidate { entry: e, score: 0.4 + 0.4 * f.quality, state: State::Probable, why: f.why.clone() },
                 // A mode with a test that failed is not probable.
                 None if testable => Candidate {

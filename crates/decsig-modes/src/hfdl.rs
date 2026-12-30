@@ -3,14 +3,15 @@
 //! The sequences and the frame layout follow dumphfdl (GPL-3.0-or-later, T. Lemiech).
 
 use crate::fec::{conv_encode, crc16, viterbi};
-use crate::rls::{Rls, psk, search, slice, soft};
+use crate::rls::{Rls, psk, refine, search, slice, soft};
 use crate::{Found, Item, Out, Point, View};
 use decsig_dsp::{C32, FS, Rng, mix, resample, shape};
 
 const BAUD: f64 = 1800.0;
 const A: [u8; 16] = [0x5B, 0xBC, 0x74, 0x57, 0x03, 0xD9, 0x89, 0x39, 0xF2, 0x08, 0xD5, 0x36, 0x94, 0x2C, 0x32, 0xFE];
 /// The sequence M1, one bit in each character.
-const M1: &[u8; 127] = b"0111011011110100010110010111110001000000110011011000111001110101110000100110000010101011010010010100111100100011010100001111111";
+const M1: &[u8; 127] =
+    b"0111011011110100010110010111110001000000110011011000111001110101110000100110000010101011010010010100111100100011010100001111111";
 const SHIFTS: [usize; 8] = [72, 82, 113, 123, 61, 103, 93, 9];
 const T: u16 = 0x9AF;
 const PREAMBLE: usize = 127 * 3 + 15 + 135;
@@ -202,7 +203,8 @@ fn describe(b: &[u8]) -> Option<Vec<String>> {
     if !ok(hdr) {
         return None;
     }
-    let head = if down { format!("Aircraft {} to {}", b[2], station(b[1] & 0x7F)) } else { format!("{} to aircraft", station(b[1] & 0x7F)) };
+    let head =
+        if down { format!("Aircraft {} to {}", b[2], station(b[1] & 0x7F)) } else { format!("{} to aircraft", station(b[1] & 0x7F)) };
     let mut at = hdr + 2;
     let mut out = vec![];
     for s in sizes {
@@ -241,6 +243,7 @@ struct Frame {
 }
 
 fn receive(x: &[C32], start: usize, hz: f64, t0: f64) -> Frame {
+    let hz = refine(&x[..(start + 762).min(x.len())], &a_seq(), BAUD, start, 254, hz);
     let y = mix(x, -hz, 2.0 * BAUD);
     let g = decsig_dsp::power(&y[start..(start + 762).min(y.len())]).sqrt().max(1e-9).recip();
     let y: Vec<C32> = y.iter().map(|v| v * g).collect();
@@ -329,8 +332,7 @@ pub fn test(x: &[C32]) -> Option<Found> {
     }
     starts.sort_by_key(|s| s.1);
     let top = starts.iter().map(|s| s.0).fold(0.0, f32::max);
-    let frames: Vec<(f64, Frame)> =
-        starts.iter().map(|s| (s.1 as f64 / (2.0 * BAUD), receive(&y, s.1, s.2, 0.0))).collect();
+    let frames: Vec<(f64, Frame)> = starts.iter().map(|s| (s.1 as f64 / (2.0 * BAUD), receive(&y, s.1, s.2, 0.0))).collect();
     let good = frames.iter().filter(|f| f.1.lines.is_some()).count();
     let first = starts.first()?;
     let rate = |k: usize| [300, 600, 1200, 1800][k % 4];

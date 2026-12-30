@@ -16,7 +16,6 @@
 use crate::{C32, FS, Rng, SNR_BW_HZ};
 use std::f64::consts::TAU;
 
-
 /// One propagation path.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Path {
@@ -45,11 +44,7 @@ pub struct Model {
 
 /// Two equal, independent paths: the form of each ITU-R F.1487 Annex 3 channel.
 fn itu(key: &'static str, name: &'static str, delay_ms: f32, spread_hz: f32) -> Model {
-    Model {
-        key,
-        name,
-        paths: vec![Path::new(0.0, 0.0, 0.0, spread_hz), Path::new(delay_ms, 0.0, 0.0, spread_hz)],
-    }
+    Model { key, name, paths: vec![Path::new(0.0, 0.0, 0.0, spread_hz), Path::new(delay_ms, 0.0, 0.0, spread_hz)] }
 }
 
 /// The pass channels of DESIGN.md.

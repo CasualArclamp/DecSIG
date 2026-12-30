@@ -9,16 +9,39 @@ use decsig_dsp::{C32, FS, Rng, fsk};
 const BAUD: f64 = 100.0;
 const SHIFT: f64 = 170.0;
 /// Bit 0 is sent first.
-const CODES: &[(u8, u8, u8)] = &[
-    (0x47, b'A', b'-'), (0x72, b'B', b'?'), (0x1D, b'C', b':'), (0x53, b'D', b'$'), (0x56, b'E', b'3'),
-    (0x1B, b'F', b'!'), (0x35, b'G', b'&'), (0x69, b'H', b'#'), (0x4D, b'I', b'8'), (0x17, b'J', b'\''),
-    (0x1E, b'K', b'('), (0x65, b'L', b')'), (0x39, b'M', b'.'), (0x59, b'N', b','), (0x71, b'O', b'9'),
-    (0x2D, b'P', b'0'), (0x2E, b'Q', b'1'), (0x55, b'R', b'4'), (0x4B, b'S', 7), (0x74, b'T', b'5'),
-    (0x4E, b'U', b'7'), (0x3C, b'V', b';'), (0x27, b'W', b'2'), (0x3A, b'X', b'/'), (0x2B, b'Y', b'6'),
-    (0x63, b'Z', b'"'), (0x5C, b' ', b' '), (0x6C, b'\n', b'\n'), (0x78, b'\r', b'\r'),
+pub(crate) const CODES: &[(u8, u8, u8)] = &[
+    (0x47, b'A', b'-'),
+    (0x72, b'B', b'?'),
+    (0x1D, b'C', b':'),
+    (0x53, b'D', b'$'),
+    (0x56, b'E', b'3'),
+    (0x1B, b'F', b'!'),
+    (0x35, b'G', b'&'),
+    (0x69, b'H', b'#'),
+    (0x4D, b'I', b'8'),
+    (0x17, b'J', b'\''),
+    (0x1E, b'K', b'('),
+    (0x65, b'L', b')'),
+    (0x39, b'M', b'.'),
+    (0x59, b'N', b','),
+    (0x71, b'O', b'9'),
+    (0x2D, b'P', b'0'),
+    (0x2E, b'Q', b'1'),
+    (0x55, b'R', b'4'),
+    (0x4B, b'S', 7),
+    (0x74, b'T', b'5'),
+    (0x4E, b'U', b'7'),
+    (0x3C, b'V', b';'),
+    (0x27, b'W', b'2'),
+    (0x3A, b'X', b'/'),
+    (0x2B, b'Y', b'6'),
+    (0x63, b'Z', b'"'),
+    (0x5C, b' ', b' '),
+    (0x6C, b'\n', b'\n'),
+    (0x78, b'\r', b'\r'),
 ];
-const LETTERS: u8 = 0x5A;
-const FIGURES: u8 = 0x36;
+pub(crate) const LETTERS: u8 = 0x5A;
+pub(crate) const FIGURES: u8 = 0x36;
 const ALPHA: u8 = 0x0F;
 const RQ: u8 = 0x66;
 
@@ -50,10 +73,8 @@ pub fn generate(r: &mut Rng, secs: f64) -> Vec<C32> {
         // The repeat of DX slot 2k is at slot 2k + 5.
         slots.push(if i >= 2 && dx[i - 2] != RQ { dx[i - 2] } else { ALPHA });
     }
-    let tones: Vec<f64> = slots
-        .iter()
-        .flat_map(|c| (0..7).map(move |i| if c >> i & 1 == 1 { SHIFT / 2.0 } else { -SHIFT / 2.0 }))
-        .collect();
+    let tones: Vec<f64> =
+        slots.iter().flat_map(|c| (0..7).map(move |i| if c >> i & 1 == 1 { SHIFT / 2.0 } else { -SHIFT / 2.0 })).collect();
     let mut x = fsk(&tones, BAUD);
     x.truncate((secs * FS) as usize);
     x
@@ -77,10 +98,8 @@ pub fn test(x: &[C32]) -> Option<Found> {
     let mut best = (0.0f32, 0usize, 1.0f32, 0usize);
     for sign in [1.0f32, -1.0] {
         for phase in 0..14 {
-            let ch: Vec<u8> = s[phase..]
-                .chunks_exact(7)
-                .map(|c| c.iter().enumerate().map(|(i, v)| u8::from(v * sign > 0.0) << i).sum())
-                .collect();
+            let ch: Vec<u8> =
+                s[phase..].chunks_exact(7).map(|c| c.iter().enumerate().map(|(i, v)| u8::from(v * sign > 0.0) << i).sum()).collect();
             let good = ch.iter().filter(|c| c.count_ones() == 4).count() as f32 / ch.len() as f32;
             let pairs = ch.len().saturating_sub(5) / 2;
             // Equal characters that carry no change (idle) do not count as a repeat.
@@ -98,6 +117,7 @@ pub fn test(x: &[C32]) -> Option<Found> {
     let c: Vec<&[f32]> = s[phase..].chunks_exact(7).collect();
     let mut figs = false;
     let mut items = vec![];
+    let mut codes = vec![];
     for k in 0..(c.len().saturating_sub(5)) / 2 {
         let soft: Vec<f32> = c[2 * k].iter().zip(c[2 * k + 5]).map(|(a, b)| (a + b) * sign).collect();
         let t = (first + ((phase + 14 * k) as f64) * FS / BAUD) / FS;
@@ -105,6 +125,7 @@ pub fn test(x: &[C32]) -> Option<Found> {
             LETTERS => figs = false,
             FIGURES => figs = true,
             code => {
+                codes.push(code);
                 if let Some(v) = CODES.iter().find(|v| v.0 == code) {
                     let ch = if figs { v.2 } else { v.1 };
                     if ch != b'\r' && ch != 7 {
@@ -115,9 +136,12 @@ pub fn test(x: &[C32]) -> Option<Found> {
         }
     }
     let quality = score / 2.0;
+    let kinds = codes.iter().collect::<std::collections::BTreeSet<_>>().len();
+    let turns = (1..=6).any(|p| codes.len() > 3 * p && codes.windows(p + 1).filter(|w| w[0] == w[p]).count() * 10 > 7 * (codes.len() - p));
     Some(Found {
         mode: "sitor-b",
-        proved: quality > 0.75,
+        // An idle signal of another mode can repeat a few characters.
+        proved: quality > 0.75 && kinds >= 6 && !turns,
         quality,
         why: format!("{:.0} % of the 4-of-7 characters and their repeats agree", quality * 100.0),
         offset_hz: f,

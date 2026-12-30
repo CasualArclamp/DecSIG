@@ -233,8 +233,8 @@ mod tests {
         let x: Vec<C32> = (0..48_000).map(|n| cis(TAU * 700.0 * n as f64 / 48_000.0)).collect();
         let y = resample(&x, 48_000.0, FS, 2000.0, 400.0);
         assert_eq!(y.len(), 12_000);
-        for n in 2000..10_000 {
-            assert!((y[n] - cis(TAU * 700.0 * n as f64 / FS)).norm() < 0.01, "{n}");
+        for (n, v) in y.iter().enumerate().take(10_000).skip(2000) {
+            assert!((v - cis(TAU * 700.0 * n as f64 / FS)).norm() < 0.01, "{n}");
         }
         let y = resample(&x, 48_000.0, FS, 300.0, 100.0);
         assert!(power(&y[2000..10_000]) < 1e-6);

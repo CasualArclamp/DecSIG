@@ -34,9 +34,8 @@ pub fn test(x: &[C32]) -> Option<Found> {
     }
     // Frequency for each sample, as a mean over 3 samples.
     let y = lowpass(x, 900.0, 300.0);
-    let d: Vec<f32> = (0..y.len())
-        .map(|n| if n < 3 { 0.0 } else { (y[n] * y[n - 3].conj()).arg() / std::f32::consts::TAU * FS as f32 / 3.0 })
-        .collect();
+    let d: Vec<f32> =
+        (0..y.len()).map(|n| if n < 3 { 0.0 } else { (y[n] * y[n - 3].conj()).arg() / std::f32::consts::TAU * FS as f32 / 3.0 }).collect();
     let mut s: Vec<f32> = d.iter().step_by(7).copied().collect();
     s.sort_by(f32::total_cmp);
     let (lo, hi) = (s[s.len() / 20], s[s.len() * 19 / 20]);
@@ -54,18 +53,29 @@ pub fn test(x: &[C32]) -> Option<Found> {
         (c - 3..=c + 3).map(|i| a.get(i).copied().unwrap_or(0.0)).fold(0.0, f32::max)
     };
     // Each line repeats most of the line before it, for 1, 2 and 3 lines.
-    let mut best = (0.0f32, 120.0);
-    for lpm in [60.0, 90.0, 120.0, 240.0] {
+    let mut best = (0.02f32, 120.0);
+    for lpm in [240.0, 120.0, 90.0, 60.0] {
         let t = 60.0 / lpm;
         let near = peak(t).min(peak(2.0 * t)).min(if 3.0 * t < 2.1 { peak(3.0 * t) } else { 1.0 });
         let off = [0.13, 0.31, 0.43, 0.57, 0.71].iter().map(|u| peak(t * u)).fold(0.0, f32::max);
         let q = near - off * 0.7;
-        if q > best.0 + 0.05 {
+        // A multiple of the true line time also repeats, so the short one wins.
+        if q > best.0 * 1.5 {
             best = (q, lpm);
         }
     }
     let (q, lpm) = best;
-    if q < 0.12 {
+    // A frequency-modulated signal has a constant level. Phase modulation does not.
+    let e: Vec<f32> = y.iter().step_by(7).map(|v| v.norm()).collect();
+    let mut near: Vec<f32> = e
+        .chunks_exact(170)
+        .map(|c| {
+            let m = c.iter().sum::<f32>() / 170.0;
+            (c.iter().map(|v| (v - m).powi(2)).sum::<f32>() / 170.0).sqrt() / m.max(1e-9)
+        })
+        .collect();
+    let ripple = decsig_dsp::median(&mut near);
+    if q < if ripple < 0.2 { 0.09 } else { 0.12 } || ripple > 0.28 && q < 0.35 {
         return None;
     }
     let line = 60.0 / lpm * FS;
@@ -73,7 +83,10 @@ pub fn test(x: &[C32]) -> Option<Found> {
         .map(|k| {
             let row = (0..WIDTH)
                 .map(|i| {
-                    let (a, b) = (((k as f64 + i as f64 / WIDTH as f64) * line) as usize, ((k as f64 + (i + 1) as f64 / WIDTH as f64) * line) as usize);
+                    let (a, b) = (
+                        ((k as f64 + i as f64 / WIDTH as f64) * line) as usize,
+                        ((k as f64 + (i + 1) as f64 / WIDTH as f64) * line) as usize,
+                    );
                     let m = d[a..b.max(a + 1)].iter().sum::<f32>() / (b - a).max(1) as f32;
                     ((m - mid) / 800.0 * 255.0 + 127.0).clamp(0.0, 255.0) as u8
                 })

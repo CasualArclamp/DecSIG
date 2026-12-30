@@ -13,3 +13,6 @@ serde = { version = "1", features = ["derive"] }
 toml = "0.9"
 # The KiwiSDR client of DecDRM (same author).
 decdrm-kiwi = { git = "https://github.com/CasualArclamp/DecDRM", rev = "ccb387a8ae01423035336b7be11c68bdbb5023f5" }
+
+[lints]
+workspace = true

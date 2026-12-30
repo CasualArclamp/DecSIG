@@ -1,0 +1,60 @@
+// made by CasualArclamp
+//! The DecSIG window.
+//!
+//! decsig-gui [FILE] [--kiwi HOST:PORT --khz F] [--iq | --audio] [--shot FILE.png --after S] [--size W,H] [--code strings|ascii|ita2|...]
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
+mod app;
+mod look;
+mod views;
+
+use decsig_dsp::file::Kind;
+use decsig_engine::live::Source;
+use eframe::egui;
+
+fn main() -> eframe::Result {
+    let mut a: Vec<String> = std::env::args().skip(1).collect();
+    if a.iter().any(|v| v == "--version") {
+        println!("decsig-gui {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
+    let mut value = |f: &str| {
+        let i = a.iter().position(|v| v == f)?;
+        a.remove(i);
+        (i < a.len()).then(|| a.remove(i))
+    };
+    let kiwi = value("--kiwi");
+    let khz = value("--khz").and_then(|v| v.parse().ok());
+    let shot = value("--shot");
+    let show = value("--code").and_then(|v| app::Show::parse(&v));
+    let after: f64 = value("--after").and_then(|v| v.parse().ok()).unwrap_or(10.0);
+    let size = value("--size").and_then(|v| {
+        let (w, h) = v.split_once(',')?;
+        Some([w.parse().ok()?, h.parse().ok()?])
+    });
+    let kind = if a.iter().any(|v| v == "--iq") {
+        Kind::Iq
+    } else if a.iter().any(|v| v == "--audio") {
+        Kind::Audio
+    } else {
+        Kind::Auto
+    };
+    let source = match (kiwi, a.iter().find(|v| !v.starts_with("--"))) {
+        (Some(address), _) => Some(Source::Kiwi { address, khz: khz.unwrap_or(8453.0) }),
+        (None, Some(f)) => Some(Source::File { path: f.into(), kind, again: true }),
+        _ => None,
+    };
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title("DecSIG")
+            .with_app_id("decsig")
+            .with_inner_size(size.unwrap_or([1280.0, 800.0]))
+            .with_min_inner_size([960.0, 620.0]),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "DecSIG",
+        options,
+        Box::new(move |cc| Ok(Box::new(app::App::new(cc, source, shot.map(|s| (s.into(), after)), show)))),
+    )
+}

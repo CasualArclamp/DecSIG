@@ -35,8 +35,7 @@ pub fn read(path: &Path, kind: Kind) -> Result<Recording, String> {
     }
     let mss = MediaSourceStream::new(Box::new(file), Default::default());
     let err = |e: Error| format!("{}: {e}", path.display());
-    let mut format =
-        symphonia::default::get_probe().format(&hint, mss, &Default::default(), &Default::default()).map_err(err)?.format;
+    let mut format = symphonia::default::get_probe().format(&hint, mss, &Default::default(), &Default::default()).map_err(err)?.format;
     let track = format.default_track().ok_or("the file has no sound")?;
     let id = track.id;
     let mut dec = symphonia::default::get_codecs().make(&track.codec_params, &DecoderOptions::default()).map_err(err)?;

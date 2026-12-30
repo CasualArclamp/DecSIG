@@ -69,6 +69,8 @@ struct Run {
     items: Vec<Item>,
     bad: usize,
     good: usize,
+    /// Power half a symbol late, against the power on the symbol.
+    between: f32,
 }
 
 fn receive(x: &[C32], f: f64, baud: f64) -> Run {
@@ -88,9 +90,8 @@ fn receive(x: &[C32], f: f64, baud: f64) -> Run {
         })
         .collect();
     let per = sps / hop as f64;
-    let energy = |p: f64| -> f32 {
-        (0..).map(|k| (p + k as f64 * per) as usize).take_while(|&i| i < f.len()).map(|i| f[i].norm_sqr()).sum()
-    };
+    let energy =
+        |p: f64| -> f32 { (0..).map(|k| (p + k as f64 * per) as usize).take_while(|&i| i < f.len()).map(|i| f[i].norm_sqr()).sum() };
     let p0 = (0..16).map(|i| i as f64 * per / 16.0).max_by(|a, b| energy(*a).total_cmp(&energy(*b))).unwrap();
     let s: Vec<C32> = (0..).map(|k| (p0 + k as f64 * per) as usize).take_while(|&i| i < f.len()).map(|i| f[i]).collect();
     let (mut points, mut items) = (vec![], vec![]);
@@ -130,7 +131,7 @@ fn receive(x: &[C32], f: f64, baud: f64) -> Run {
             word.clear();
         }
     }
-    Run { quality: fit / weight.max(1e-9), points, items, bad, good }
+    Run { between: energy(p0 + per / 2.0) / energy(p0).max(1e-12), quality: fit / weight.max(1e-9), points, items, bad, good }
 }
 
 pub fn test(x: &[C32]) -> Option<Found> {
@@ -144,7 +145,8 @@ pub fn test(x: &[C32]) -> Option<Found> {
             let share = r.good as f32 / (r.good + r.bad).max(1) as f32;
             // The signal is alone: there is almost no power next to it.
             let near = |a: f64, b: f64| {
-                let v: Vec<f32> = p.iter().enumerate().filter(|(i, _)| (a..b).contains(&((*i as f64 - 1200.0) * 5.0 - f))).map(|v| *v.1).collect();
+                let v: Vec<f32> =
+                    p.iter().enumerate().filter(|(i, _)| (a..b).contains(&((*i as f64 - 1200.0) * 5.0 - f))).map(|v| *v.1).collect();
                 v.iter().sum::<f32>() / v.len().max(1) as f32
             };
             let inside = near(-0.6 * baud, 0.6 * baud);
@@ -157,16 +159,16 @@ pub fn test(x: &[C32]) -> Option<Found> {
                 }
             });
             let most = seen.values().copied().max().unwrap_or(0);
-            if inside < 6.0 * beside || seen.len() < 5 || most * 2 > r.items.len() {
+            if inside < 6.0 * beside || r.between > 0.9 || seen.len() < 5 || most * 2 > r.items.len() {
                 continue;
             }
-            let ok = r.quality > 0.80 && r.good >= 6 && share > 0.8;
+            let ok = r.quality > 0.80 && r.good >= 6 && share > 0.88;
             // Random phases have a mean of 2/π = 0.64.
             let q = ((r.quality - 0.64) / 0.36).max(0.0);
             if ok && best.as_ref().is_none_or(|b| q > b.quality) {
                 best = Some(Found {
                     mode: "psk31",
-                    proved: r.quality > 0.85 && r.good >= 12 && share > 0.9,
+                    proved: r.quality > 0.85 && r.good >= 12 && share > 0.94,
                     quality: q,
                     why: format!("{} of {} varicode characters are valid", r.good, r.good + r.bad),
                     offset_hz: f,
