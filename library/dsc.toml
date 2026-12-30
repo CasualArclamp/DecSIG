@@ -1,0 +1,9 @@
+name = "GMDSS digital selective calling"
+group = "Marine, aero, weather"
+modulation = "FSK"
+width_hz = 300
+baud = [100.0]
+shift_hz = [170.0]
+users = "Ships and coast stations"
+description = "Calls ships and coast stations, and sends distress alerts."
+wiki = "https://www.sigidwiki.com/wiki/GMDSS_Digital_Selective_Calling"

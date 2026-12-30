@@ -1,0 +1,8 @@
+name = "FT8"
+group = "Amateur"
+modulation = "8-FSK"
+width_hz = 50
+baud = [6.25]
+users = "Amateur radio"
+description = "Short messages in slots of 15 seconds, for very weak signals."
+wiki = "https://www.sigidwiki.com/wiki/FT8"

@@ -1,0 +1,9 @@
+name = "Radioteletype (RTTY)"
+group = "Amateur"
+modulation = "FSK"
+width_hz = 270
+baud = [45.45, 50.0, 75.0]
+shift_hz = [170.0, 450.0, 85.0, 850.0]
+users = "Amateur radio, weather services"
+description = "Two tones carry five-bit characters with a start and a stop bit."
+wiki = "https://www.sigidwiki.com/wiki/Radio_Teletype_(RTTY)"

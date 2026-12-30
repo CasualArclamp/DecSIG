@@ -1,0 +1,8 @@
+name = "HF data link (HFDL)"
+group = "Marine, aero, weather"
+modulation = "PSK"
+width_hz = 2400
+baud = [1800.0]
+users = "Aircraft and 16 ground stations"
+description = "Position reports and messages of aircraft over the oceans, in bursts."
+wiki = "https://www.sigidwiki.com/wiki/High_Frequency_Data_Link_(HFDL)"

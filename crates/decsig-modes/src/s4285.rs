@@ -6,7 +6,6 @@ use crate::rls::{Rls, psk, search, slice, soft};
 use crate::{Found, Item, Out, Point, View};
 use decsig_dsp::{C32, FS, Rng, mix, resample, shape};
 
-const BAUD: f64 = 2400.0;
 const FRAME: usize = 256;
 
 /// The sync sequence: x^5 + x^2 + 1, period 31.
@@ -44,28 +43,45 @@ fn probe(i: usize) -> bool {
 }
 
 pub fn generate(r: &mut Rng, secs: f64) -> Vec<C32> {
+    make(r, secs, 2400.0)
+}
+
+/// STANAG 4529: the same frame at half the rate.
+pub fn generate_4529(r: &mut Rng, secs: f64) -> Vec<C32> {
+    make(r, secs, 1200.0)
+}
+
+fn make(r: &mut Rng, secs: f64, baud: f64) -> Vec<C32> {
     let bits = 1 + r.below(3);
     let (y, c) = (sync(), scramble());
-    let n = (secs * BAUD) as usize;
+    let n = (secs * baud) as usize;
     let mut s = vec![];
     while s.len() < n {
         s.extend(&y);
         s.extend((0..176).map(|i| c[i] * if probe(i) { C32::ONE } else { psk(r.below(1 << bits), 1 << bits) }));
     }
     let skip = r.below(FRAME);
-    shape(&s[skip..n.min(s.len())], BAUD, 0.2)
+    shape(&s[skip..n.min(s.len())], baud, 0.2)
 }
 
 pub fn test(x: &[C32]) -> Option<Found> {
-    let y = resample(x, FS, 2.0 * BAUD, 1500.0, 500.0);
+    find(x, 2400.0, "stanag-4285")
+}
+
+pub fn test_4529(x: &[C32]) -> Option<Found> {
+    find(x, 1200.0, "stanag-4529")
+}
+
+fn find(x: &[C32], baud: f64, mode: &'static str) -> Option<Found> {
+    let y = resample(x, FS, 2.0 * baud, baud * 0.6, baud * 0.2);
     let seq = sync();
     let period = 2 * FRAME;
     if y.len() < 6 * period {
         return None;
     }
-    // Add the frames of up to 6 s; more does not help the start.
-    let part = &y[..y.len().min((6.0 * 2.0 * BAUD) as usize)];
-    let s = search(part, &seq, BAUD, 120.0, 6.0);
+    // Add up to 56 frames; more does not help the start.
+    let part = &y[..y.len().min((14400.0 / baud * 2.0 * baud) as usize)];
+    let s = search(part, &seq, baud, 120.0, 6.0);
     let (mut best, mut sum, mut count) = ((0f32, 0usize, 0f64), 0f64, 0f64);
     let frames = part.len() / period - 1;
     for f in &s {
@@ -79,13 +95,12 @@ pub fn test(x: &[C32]) -> Option<Found> {
         }
     }
     let ratio = best.0 / (sum / count) as f32;
-    // Noise: the mean of `frames` exponential values, and 20 000 trials.
-    let need = 1.0 + 6.5 / (frames as f32).sqrt();
-    if ratio < need || best.0 < 0.03 {
+    // Noise stays below 3, and other narrow or repeated signals below 4.
+    if ratio < 4.0 || best.0 < 0.05 {
         return None;
     }
     let (level, start, hz) = best;
-    let z = mix(&y, -hz, 2.0 * BAUD);
+    let z = mix(&y, -hz, 2.0 * baud);
     let g = decsig_dsp::power(&z).sqrt().max(1e-9).recip();
     let z: Vec<C32> = z.iter().map(|v| v * g).collect();
     let turn = scramble();
@@ -127,7 +142,7 @@ pub fn test(x: &[C32]) -> Option<Found> {
     let b = run(Some(1 << bits));
     let probes: Vec<C32> = b.iter().filter(|v| !v.2).map(|v| v.1).collect();
     let noise = probes.iter().map(|v| (v - C32::ONE).norm_sqr()).sum::<f32>() / probes.len() as f32;
-    let at = |k: usize| (start + 2 * k) as f64 / (2.0 * BAUD);
+    let at = |k: usize| (start + 2 * k) as f64 / (2.0 * baud);
     let points: Vec<Point> = b.iter().filter(|v| v.2).map(|v| Point { t: at(v.0), v: v.1 }).collect();
     let items = b
         .chunks_exact(FRAME)
@@ -137,12 +152,12 @@ pub fn test(x: &[C32]) -> Option<Found> {
         })
         .collect();
     Some(Found {
-        mode: "stanag-4285",
-        proved: ratio > need * 1.25,
+        mode,
+        proved: ratio > 6.0 && best.0 > 0.075,
         quality: (level * 1.5).min(1.0),
         why: format!("The sync sequence repeats in {frames} frames, {ratio:.1} times over the noise"),
         offset_hz: hz,
-        baud: BAUD,
+        baud,
         detail: format!("{}, symbol SNR {:.0} dB", ["BPSK", "QPSK", "8PSK"][bits - 1], -10.0 * noise.max(1e-6).log10()),
         view: View::Constellation,
         points,

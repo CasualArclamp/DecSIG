@@ -1,0 +1,62 @@
+// made by CasualArclamp
+//! The mode library: one TOML file for each mode, compiled in from `library/`.
+
+use serde::Deserialize;
+use std::sync::OnceLock;
+
+#[derive(Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Entry {
+    #[serde(skip)]
+    pub id: String,
+    pub name: String,
+    pub group: String,
+    pub modulation: String,
+    pub width_hz: f64,
+    #[serde(default)]
+    pub baud: Vec<f64>,
+    #[serde(default)]
+    pub shift_hz: Vec<f64>,
+    /// The period of the autocorrelation peaks.
+    pub frame_ms: Option<f64>,
+    pub users: String,
+    pub description: String,
+    pub wiki: String,
+}
+
+macro_rules! files {
+    ($($id:literal)*) => { &[$(($id, include_str!(concat!("../../../library/", $id, ".toml")))),*] };
+}
+
+const FILES: &[(&str, &str)] = files!(
+    "cw" "rtty" "psk31" "ft8" "sitor-b" "dsc" "ale-2g" "hfdl" "stanag-4285" "wefax"
+    "mil-188-110" "stanag-4529" "stanag-4539" "sitor-a" "cis-50-50" "f06" "cis-12" "jt65"
+);
+
+pub fn library() -> &'static [Entry] {
+    static LIB: OnceLock<Vec<Entry>> = OnceLock::new();
+    LIB.get_or_init(|| {
+        FILES
+            .iter()
+            .map(|(id, text)| {
+                let mut e: Entry = toml::from_str(text).unwrap_or_else(|e| panic!("library/{id}.toml: {e}"));
+                e.id = (*id).to_string();
+                e
+            })
+            .collect()
+    })
+}
+
+pub fn entry(id: &str) -> Option<&'static Entry> {
+    library().iter().find(|e| e.id == id)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn each_mode_has_an_entry() {
+        for m in decsig_modes::all() {
+            assert!(super::entry(m.id).is_some(), "{}", m.id);
+        }
+    }
+}

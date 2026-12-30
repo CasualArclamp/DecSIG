@@ -1,0 +1,7 @@
+name = "Morse code (CW)"
+group = "Amateur"
+modulation = "OOK"
+width_hz = 100
+users = "Amateur radio, beacons, some naval stations"
+description = "A carrier that a key turns on and off. Short and long marks make the letters."
+wiki = "https://www.sigidwiki.com/wiki/Morse_Code_(CW)"

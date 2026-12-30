@@ -1,0 +1,18 @@
+[package]
+name = "decsig-cli"
+description = "DecSIG on the command line: name and decode the signals of a recording"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "decsig"
+path = "src/main.rs"
+
+[dependencies]
+decsig-dsp.workspace = true
+decsig-modes.workspace = true
+decsig-engine.workspace = true
+serde_json = "1"

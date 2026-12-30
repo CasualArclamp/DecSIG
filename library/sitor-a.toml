@@ -1,0 +1,10 @@
+name = "SITOR-A"
+group = "Marine, aero, weather"
+modulation = "FSK"
+width_hz = 300
+baud = [100.0]
+shift_hz = [170.0]
+frame_ms = 450.0
+users = "Coast stations and ships"
+description = "Two stations send short blocks and answers in turn. It sounds like a chirp."
+wiki = "https://www.sigidwiki.com/wiki/SITOR-A"

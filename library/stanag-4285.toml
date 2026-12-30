@@ -1,0 +1,9 @@
+name = "STANAG 4285"
+group = "Military and diplomatic"
+modulation = "PSK"
+width_hz = 2750
+baud = [2400.0]
+frame_ms = 106.66
+users = "NATO navies and armies"
+description = "A continuous modem signal for data and teletype. The sync sequence repeats in each frame."
+wiki = "https://www.sigidwiki.com/wiki/STANAG_4285"

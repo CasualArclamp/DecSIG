@@ -95,6 +95,7 @@ pub fn all() -> &'static [Mode] {
         Mode { id: "ale-2g", width: 2000.0, seconds: 3.0, generate: ale::generate, test: ale::test },
         Mode { id: "hfdl", width: 2400.0, seconds: 3.0, generate: hfdl::generate, test: hfdl::test },
         Mode { id: "stanag-4285", width: 2750.0, seconds: 3.0, generate: s4285::generate, test: s4285::test },
+        Mode { id: "stanag-4529", width: 1400.0, seconds: 5.0, generate: s4285::generate_4529, test: s4285::test_4529 },
         Mode { id: "wefax", width: 1200.0, seconds: 8.0, generate: fax::generate, test: fax::test },
     ];
     M

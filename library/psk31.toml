@@ -1,0 +1,8 @@
+name = "PSK31"
+group = "Amateur"
+modulation = "BPSK"
+width_hz = 62
+baud = [31.25, 62.5, 125.0]
+users = "Amateur radio"
+description = "A very narrow keyboard mode. The phase turns by half a circle for each 0 bit."
+wiki = "https://www.sigidwiki.com/wiki/Phase_Shift_Keying_(PSK)"

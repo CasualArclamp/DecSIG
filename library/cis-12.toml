@@ -1,0 +1,8 @@
+name = "CIS-12"
+group = "Military and diplomatic"
+modulation = "PSK"
+width_hz = 3100
+baud = [120.0]
+users = "Russian military"
+description = "Twelve carriers side by side, each 120 Bd, and a pilot tone."
+wiki = "https://www.sigidwiki.com/wiki/CIS-12"

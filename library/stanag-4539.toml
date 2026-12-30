@@ -1,0 +1,9 @@
+name = "STANAG 4539"
+group = "Military and diplomatic"
+modulation = "PSK, QAM"
+width_hz = 3000
+baud = [2400.0]
+frame_ms = 119.6
+users = "NATO"
+description = "A high-rate modem signal, up to 64QAM."
+wiki = "https://www.sigidwiki.com/wiki/STANAG_4539"

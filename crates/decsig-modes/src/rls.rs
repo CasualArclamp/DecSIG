@@ -3,7 +3,7 @@
 //! samples for each symbol and decision feedback, trained by recursive least squares.
 //! Also the search for a known symbol sequence.
 
-use decsig_dsp::{C32, C64, mix, spec};
+use decsig_dsp::{C32, C64, Rng, mix, spec};
 
 pub struct Rls {
     span: usize,
@@ -12,6 +12,7 @@ pub struct Rls {
     w: Vec<C64>,
     p: Vec<C64>,
     u: Vec<C64>,
+    dither: Vec<C64>,
 }
 
 fn wide(v: C32) -> C64 {
@@ -22,9 +23,10 @@ impl Rls {
     /// `span` half symbols to each side, `back` old decisions.
     pub fn new(span: usize, back: usize, lambda: f64) -> Self {
         let n = 2 * span + 1 + back;
+        let mut r = Rng::new(9);
         let mut p = vec![C64::new(0.0, 0.0); n * n];
         (0..n).for_each(|i| p[i * n + i] = C64::new(2.0, 0.0));
-        Self { span, back, lambda, w: vec![C64::new(0.0, 0.0); n], p, u: vec![C64::new(0.0, 0.0); n] }
+        Self { span, back, lambda, w: vec![C64::new(0.0, 0.0); n], p, u: vec![C64::new(0.0, 0.0); n], dither: (0..1021).map(|_| wide(r.gauss()) * 0.05).collect() }
     }
 
     /// The equalised symbol at half symbol `at` of `x`. `past(1)` is the last decision.
@@ -32,7 +34,8 @@ impl Rls {
         let n = 2 * self.span + 1;
         for i in 0..n {
             let j = at + i as i64 - self.span as i64;
-            self.u[i] = usize::try_from(j).ok().and_then(|j| x.get(j)).map_or(C64::new(0.0, 0.0), |v| wide(*v));
+            // A little noise keeps the matrix sound: a clean signal has empty bands.
+            self.u[i] = usize::try_from(j).ok().and_then(|j| x.get(j)).map_or(C64::new(0.0, 0.0), |v| wide(*v)) + self.dither[j.rem_euclid(1021) as usize];
         }
         for i in 0..self.back {
             self.u[n + i] = wide(past(i + 1));
@@ -58,6 +61,13 @@ impl Rls {
             let k = pu[i] / den;
             for j in 0..n {
                 self.p[i * n + j] = (self.p[i * n + j] - k * pu[j].conj()) * g;
+            }
+        }
+        // Rounding must not make the matrix lose its symmetry.
+        for i in 0..n {
+            self.p[i * n + i].im = 0.0;
+            for j in 0..i {
+                self.p[i * n + j] = self.p[j * n + i].conj();
             }
         }
         // A quiet input lets the matrix grow without a limit.
@@ -136,7 +146,6 @@ pub fn soft(v: C32, bits: usize) -> Vec<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use decsig_dsp::Rng;
 
     #[test]
     fn equaliser_opens_a_two_path_channel() {

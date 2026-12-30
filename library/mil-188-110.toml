@@ -1,0 +1,9 @@
+name = "MIL-STD-188-110 serial"
+group = "Military and diplomatic"
+modulation = "PSK"
+width_hz = 2750
+baud = [2400.0]
+frame_ms = 66.66
+users = "Military"
+description = "A modem signal in bursts, with a preamble of 200 ms blocks."
+wiki = "https://www.sigidwiki.com/wiki/MIL-STD-188-110_Serial"

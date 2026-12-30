@@ -1,0 +1,8 @@
+name = "Weather fax (WEFAX)"
+group = "Marine, aero, weather"
+modulation = "FM"
+width_hz = 1200
+frame_ms = 500.0
+users = "Weather services"
+description = "Weather charts for ships, line by line."
+wiki = "https://www.sigidwiki.com/wiki/WEFAX"

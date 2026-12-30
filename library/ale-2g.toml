@@ -1,0 +1,9 @@
+name = "2G ALE"
+group = "Military and diplomatic"
+modulation = "8-FSK"
+width_hz = 2000
+baud = [125.0]
+frame_ms = 392.0
+users = "Military, government and aid organisations"
+description = "Selects a channel and opens a link between two stations. Eight tones make a warbling sound."
+wiki = "https://www.sigidwiki.com/wiki/Automatic_Link_Establishment_(2G_ALE)"

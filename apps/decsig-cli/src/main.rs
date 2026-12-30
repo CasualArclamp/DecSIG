@@ -1,0 +1,239 @@
+// made by CasualArclamp
+//! decsig: name and decode the signals of a recording.
+
+use decsig_dsp::chan::{model, models, pass};
+use decsig_dsp::file::{Kind, Recording, read, write_audio};
+use decsig_dsp::{C32, FS, Rng, channel, spec};
+use decsig_engine::identify::{AUDIO_CENTRES, identify, name};
+use decsig_engine::{Report, State, measure};
+use decsig_modes::{Found, Out, all, mode};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+const HELP: &str = "decsig: name and decode HF signals
+
+  decsig identify FILE [--centre HZ] [--width HZ] [--start S] [--seconds S]
+                       [--iq | --audio] [--json] [--mode ID]
+  decsig score FILE...             one line for each file
+  decsig make MODE FILE.wav [--seconds S] [--snr DB] [--channel KEY] [--seed N]
+  decsig curve [MODE...] [--channel KEY] [--snr A,B,C] [--seconds S] [--runs N]
+  decsig modes                     the modes and the channels
+
+FILE is WAV, FLAC, MP3 or Ogg. The SNR is in 3 kHz.";
+
+struct Args(Vec<String>);
+
+impl Args {
+    fn flag(&mut self, f: &str) -> bool {
+        let n = self.0.len();
+        self.0.retain(|a| a != f);
+        n != self.0.len()
+    }
+    fn value(&mut self, f: &str) -> Result<Option<String>, String> {
+        let Some(i) = self.0.iter().position(|a| a == f) else { return Ok(None) };
+        self.0.remove(i);
+        if i < self.0.len() { Ok(Some(self.0.remove(i))) } else { Err(format!("{f} needs a value")) }
+    }
+    fn number(&mut self, f: &str) -> Result<Option<f64>, String> {
+        self.value(f)?.map(|v| v.parse().map_err(|_| format!("{f}: {v} is not a number"))).transpose()
+    }
+}
+
+/// The strongest channel of a recording at 12 kHz: (signal, centre).
+fn select(r: &Recording, centre: Option<f64>, width: Option<f64>) -> (Vec<C32>, f64) {
+    let n = 4800.min(r.x.len()).max(64);
+    let hz = r.rate / n as f64;
+    let c = centre.unwrap_or_else(|| {
+        let p = spec::psd(&r.x, n);
+        measure::band(&p, hz).map_or(0.0, |(a, b, _)| ((a + b) as f64 / 2.0 - (n / 2) as f64) * hz)
+    });
+    (channel(&r.x, r.rate, c, width.unwrap_or(8000.0)), c)
+}
+
+fn run(r: &Recording, centre: Option<f64>, width: Option<f64>) -> (Report, f64) {
+    let (x, c) = select(r, centre, width);
+    let hints: Vec<f64> = if r.iq { vec![] } else { AUDIO_CENTRES.iter().map(|a| a - c).collect() };
+    (identify(&x, &hints), c)
+}
+
+fn cut(r: &mut Recording, start: f64, seconds: f64) {
+    let a = ((start * r.rate) as usize).min(r.x.len());
+    let b = (a + (seconds * r.rate) as usize).min(r.x.len());
+    r.x = r.x[a..b].to_vec();
+}
+
+fn text(f: &Found) -> String {
+    let mut s = String::new();
+    let mut rows = 0;
+    for i in &f.items {
+        match &i.out {
+            Out::Text(t) => s += t,
+            Out::Line(l) => s += &format!("{:7.1} s  {l}\n", i.t),
+            Out::Bits(b) => s += &format!("{:7.1} s  {}\n", i.t, b.iter().map(|b| char::from(b'0' + b)).collect::<String>()),
+            Out::Row(_) => rows += 1,
+        }
+    }
+    if rows > 0 {
+        s += &format!("{rows} picture lines");
+    }
+    s
+}
+
+fn json(r: &Report, centre: f64) -> serde_json::Value {
+    let c: Vec<_> = r
+        .candidates
+        .iter()
+        .take(5)
+        .map(|c| serde_json::json!({"id": c.entry.id, "name": c.entry.name, "state": c.state.word(), "score": c.score, "why": c.why}))
+        .collect();
+    serde_json::json!({
+        "state": r.state.word(),
+        "mode": r.top().map(|t| t.entry.id.clone()),
+        "centre_hz": centre + r.found.as_ref().map_or(r.measured.centre_hz, |f| f.offset_hz),
+        "width_hz": r.measured.width_hz,
+        "snr_db": r.measured.snr_db,
+        "baud_line_hz": r.measured.best_line().map(|l| l.0),
+        "frame_ms": r.measured.best_peak().map(|p| p.0),
+        "detail": r.found.as_ref().map(|f| f.detail.clone()),
+        "candidates": c,
+        "output": r.found.as_ref().map(text),
+    })
+}
+
+fn main() -> ExitCode {
+    match command(Args(std::env::args().skip(1).collect())) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("decsig: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn command(mut a: Args) -> Result<(), String> {
+    if a.0.is_empty() || a.flag("--help") {
+        println!("{HELP}");
+        return Ok(());
+    }
+    let what = a.0.remove(0);
+    let kind = if a.flag("--iq") { Kind::Iq } else if a.flag("--audio") { Kind::Audio } else { Kind::Auto };
+    match what.as_str() {
+        "identify" => {
+            let (centre, width) = (a.number("--centre")?, a.number("--width")?);
+            let (start, seconds) = (a.number("--start")?.unwrap_or(0.0), a.number("--seconds")?.unwrap_or(60.0));
+            let (as_json, only) = (a.flag("--json"), a.value("--mode")?);
+            let file = a.0.first().ok_or("name a file")?;
+            let mut r = read(Path::new(file), kind)?;
+            cut(&mut r, start, seconds);
+            if let Some(id) = only {
+                let (x, c) = select(&r, centre, width);
+                let m = measure::measure(&x);
+                let f = decsig_engine::identify::try_mode(&x, &id, m.centre_hz, m.width_hz).ok_or("the test found nothing")?;
+                println!("{} at {:.1} Hz: {} | {}\n{}", name(f.mode), c + f.offset_hz, f.detail, f.why, text(&f));
+                return Ok(());
+            }
+            let (rep, c) = run(&r, centre, width);
+            if as_json {
+                println!("{:#}", json(&rep, c));
+                return Ok(());
+            }
+            let m = &rep.measured;
+            println!("Signal at {:.0} Hz, {:.0} Hz wide, SNR {:.0} dB in 3 kHz", c + m.centre_hz, m.width_hz, m.snr_db);
+            println!(
+                "Baud line {}, frame {}",
+                m.best_line().map_or("none".into(), |l| format!("{:.2} Hz", l.0)),
+                m.best_peak().map_or("none".into(), |p| format!("{:.2} ms", p.0))
+            );
+            match rep.top() {
+                Some(t) => println!("{}: {} ({:.0} %)", t.entry.name, t.state.word(), t.score * 100.0),
+                None => println!("Unknown"),
+            }
+            for c in rep.candidates.iter().take(5) {
+                println!("  {:>3.0} %  {:28} {}", c.score * 100.0, c.entry.name, c.why);
+            }
+            if let Some(f) = &rep.found {
+                println!("{}\n{}", f.detail, text(f));
+            }
+        }
+        "score" => {
+            for f in &a.0 {
+                let short: String = Path::new(f).file_name().map(|n| n.to_string_lossy().chars().skip(9).take(44).collect()).unwrap_or_default();
+                let mut r = match read(Path::new(f), kind) {
+                    Ok(r) => r,
+                    Err(e) => {
+                        println!("{short:44} {e}");
+                        continue;
+                    }
+                };
+                cut(&mut r, 0.0, 30.0);
+                let len = r.x.len() as f64 / r.rate;
+                let (rep, _) = run(&r, None, None);
+                let t = rep.top().map_or("-".into(), |t| format!("{} ({})", t.entry.id, t.state.word()));
+                println!("{short:44} {len:5.1} s {:6.0} Hz  {t:28} {}", rep.measured.width_hz, rep.found.map_or(String::new(), |f| f.why));
+            }
+        }
+        "make" => {
+            let (secs, snr, seed) = (a.number("--seconds")?.unwrap_or(20.0), a.number("--snr")?, a.number("--seed")?.unwrap_or(1.0) as u64);
+            let ch = a.value("--channel")?.unwrap_or("awgn".into());
+            let [id, file] = &a.0[..] else { return Err("give a mode and a file".into()) };
+            let m = mode(id).ok_or_else(|| format!("no mode {id}"))?;
+            let x = (m.generate)(&mut Rng::new(seed), secs);
+            let x = match snr {
+                Some(s) => pass(&x, &model(&ch).ok_or("no such channel")?, s as f32, 0.0, seed),
+                None => x,
+            };
+            write_audio(&PathBuf::from(file), &x, FS as u32, 1500.0).map_err(|e| e.to_string())?;
+        }
+        "curve" => {
+            let key = a.value("--channel")?.unwrap_or("awgn".into());
+            let ch = model(&key).ok_or("no such channel")?;
+            let snrs: Vec<f32> = a.value("--snr")?.unwrap_or("-10,-5,0,5,10".into()).split(',').filter_map(|v| v.trim().parse().ok()).collect();
+            let (secs, runs) = (a.number("--seconds")?.unwrap_or(10.0), a.number("--runs")?.unwrap_or(20.0) as u64);
+            print!("{:12}", format!("{key} {secs:.0} s"));
+            snrs.iter().for_each(|s| print!("{s:>15} dB"));
+            println!("\n{:12}{}", "", "  right wrong unkn".repeat(snrs.len()));
+            for m in all().iter().filter(|m| a.0.is_empty() || a.0.iter().any(|v| v == m.id)) {
+                print!("{:12}", m.id);
+                // A slow mode gets the time that its messages need.
+                let secs = secs.max(m.seconds + 2.0);
+                for &snr in &snrs {
+                    let jobs: Vec<u64> = (0..runs).collect();
+                    let r: Vec<Option<String>> = std::thread::scope(|s| {
+                        let ch = &ch;
+                        let hs: Vec<_> = jobs
+                            .chunks(jobs.len().div_ceil(6))
+                            .map(|c| {
+                                s.spawn(move || {
+                                    c.iter()
+                                        .map(|&seed| {
+                                            let mut r = Rng::new(seed * 7 + 1);
+                                            let x = (m.generate)(&mut r, secs);
+                                            let rep = identify(&pass(&x, ch, snr, r.unit() * 60.0 - 30.0, seed + 100), &[0.0]);
+                                            (rep.state == State::Proved).then(|| rep.candidates[0].entry.id.clone())
+                                        })
+                                        .collect::<Vec<_>>()
+                                })
+                            })
+                            .collect();
+                        hs.into_iter().flat_map(|h| h.join().unwrap()).collect()
+                    });
+                    let right = r.iter().flatten().filter(|v| *v == m.id).count();
+                    let named = r.iter().flatten().count();
+                    let wrong: Vec<&String> = r.iter().flatten().filter(|v| *v != m.id).collect();
+                    print!("  {:>5} {:>5} {:>4}", right, named - right, r.len() - named);
+                    if !wrong.is_empty() {
+                        eprint!("[{} as {}]", m.id, wrong[0]);
+                    }
+                }
+                println!();
+            }
+        }
+        "modes" => {
+            all().iter().for_each(|m| println!("{:12} {}", m.id, name(m.id)));
+            println!();
+            models().iter().for_each(|m| println!("{:12} {}", m.key, m.name));
+        }
+        w => return Err(format!("no command {w}\n\n{HELP}")),
+    }
+    Ok(())
+}

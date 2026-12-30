@@ -1,0 +1,8 @@
+name = "JT65"
+group = "Amateur"
+modulation = "MFSK"
+width_hz = 180
+baud = [2.69]
+users = "Amateur radio"
+description = "One-minute messages with a sync tone that comes and goes."
+wiki = "https://www.sigidwiki.com/wiki/JT65"

@@ -1,0 +1,9 @@
+name = "Russian intelligence 200 Bd, 1000 Hz (F06)"
+group = "Military and diplomatic"
+modulation = "FSK"
+width_hz = 1200
+baud = [200.0]
+shift_hz = [1000.0]
+users = "Russian intelligence"
+description = "Two-tone bursts at fixed times."
+wiki = "https://www.sigidwiki.com/wiki/Russian_Intelligence_200bd_1000Hz_FSK_(F06)"

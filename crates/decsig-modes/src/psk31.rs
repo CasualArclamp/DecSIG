@@ -135,12 +135,31 @@ fn receive(x: &[C32], f: f64, baud: f64) -> Run {
 
 pub fn test(x: &[C32]) -> Option<Found> {
     let mut best: Option<Found> = None;
+    let p = spec::psd(x, 2400);
     for baud in [31.25, 62.5, 125.0] {
         let Some((f, _)) = centre(x, baud) else { continue };
         // The squared spectrum cannot separate f from f ± baud / 2.
         for f in [f, f - baud / 2.0, f + baud / 2.0] {
             let r = receive(x, f, baud);
             let share = r.good as f32 / (r.good + r.bad).max(1) as f32;
+            // The signal is alone: there is almost no power next to it.
+            let near = |a: f64, b: f64| {
+                let v: Vec<f32> = p.iter().enumerate().filter(|(i, _)| (a..b).contains(&((*i as f64 - 1200.0) * 5.0 - f))).map(|v| *v.1).collect();
+                v.iter().sum::<f32>() / v.len().max(1) as f32
+            };
+            let inside = near(-0.6 * baud, 0.6 * baud);
+            let beside = near(-2.6 * baud, -1.4 * baud).max(near(1.4 * baud, 2.6 * baud));
+            // Real text has many different characters.
+            let mut seen = std::collections::BTreeMap::new();
+            r.items.iter().for_each(|i| {
+                if let Out::Text(t) = &i.out {
+                    *seen.entry(t.to_lowercase()).or_insert(0) += 1;
+                }
+            });
+            let most = seen.values().copied().max().unwrap_or(0);
+            if inside < 6.0 * beside || seen.len() < 5 || most * 2 > r.items.len() {
+                continue;
+            }
             let ok = r.quality > 0.80 && r.good >= 6 && share > 0.8;
             // Random phases have a mean of 2/π = 0.64.
             let q = ((r.quality - 0.64) / 0.36).max(0.0);
