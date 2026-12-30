@@ -22,7 +22,7 @@ fn chip(word: usize, i: usize) -> bool {
 }
 
 /// Convolutional code. A ring starts with its own last bits in the register.
-fn encode(bits: &[u8], polys: &[u32], len: usize, ring: bool) -> Vec<u8> {
+pub(crate) fn encode(bits: &[u8], polys: &[u32], len: usize, ring: bool) -> Vec<u8> {
     let mut r = 0u32;
     if ring {
         bits[bits.len() + 1 - len..].iter().for_each(|b| r = r << 1 | u32::from(*b));
@@ -37,7 +37,7 @@ fn encode(bits: &[u8], polys: &[u32], len: usize, ring: bool) -> Vec<u8> {
 
 /// Soft Viterbi decoder. A positive value is a likely 1. Without a ring the register
 /// starts at 0.
-fn decode(soft: &[f32], polys: &[u32], len: usize, ring: bool) -> Vec<u8> {
+pub(crate) fn decode(soft: &[f32], polys: &[u32], len: usize, ring: bool) -> Vec<u8> {
     let n = soft.len() / polys.len();
     let states = 1usize << (len - 1);
     let turns = if ring { 3 } else { 1 };
@@ -92,7 +92,7 @@ fn order(rows: usize, cols: usize, stuff: [i64; 4], fetch: [i64; 4]) -> Vec<usiz
 }
 
 /// The CRC of C.4.12: the start value is 0, and the highest bit goes first.
-fn crc(bits: &[u8], poly: u32, len: usize) -> u32 {
+pub(crate) fn crc(bits: &[u8], poly: u32, len: usize) -> u32 {
     let mask = if len == 32 { u32::MAX } else { (1 << len) - 1 };
     bits.iter().fold(0u32, |c, b| {
         let top = c >> (len - 1) & 1 ^ u32::from(*b);
@@ -144,7 +144,7 @@ fn message(b: &[u8]) -> Option<String> {
 }
 
 /// The transmitted symbols for coded bits: four bits give 16 chips, which are sent `rep` times.
-fn spread(code: &[u8], rep: usize, pn: &[u8]) -> Vec<C32> {
+pub(crate) fn spread(code: &[u8], rep: usize, pn: &[u8]) -> Vec<C32> {
     code.chunks_exact(4)
         .flat_map(|c| {
             let w = number(c) as usize;
@@ -157,12 +157,12 @@ fn spread(code: &[u8], rep: usize, pn: &[u8]) -> Vec<C32> {
 
 /// The 16 sums of a group of chips, without a wrong phase and with the echoes. The
 /// known start of the burst gives the first echo values.
-struct Rake {
+pub(crate) struct Rake {
     echo: Vec<(i64, C32)>,
 }
 
 impl Rake {
-    fn new(z: &[C32], known: &[C32]) -> Self {
+    pub(crate) fn new(z: &[C32], known: &[C32]) -> Self {
         let mut echo: Vec<(i64, C32)> = (-4i64..=10)
             .map(|d| {
                 (d, known.iter().enumerate().map(|(k, s)| Self::get(z, 2 * k as i64 + d) * s.conj()).sum::<C32>() / known.len() as f32)
@@ -179,7 +179,7 @@ impl Rake {
     }
 
     /// The value of each word for the chips from symbol `at`.
-    fn words(&mut self, z: &[C32], at: usize, pn: impl Fn(usize) -> u8, len: usize, words: usize) -> Vec<f32> {
+    pub(crate) fn words(&mut self, z: &[C32], at: usize, pn: impl Fn(usize) -> u8, len: usize, words: usize) -> Vec<f32> {
         let sums: Vec<Vec<C32>> = self
             .echo
             .iter()
@@ -201,7 +201,7 @@ impl Rake {
 }
 
 /// Soft bits from the values of the 16 words.
-fn soft(v: &[f32]) -> [f32; 4] {
+pub(crate) fn soft(v: &[f32]) -> [f32; 4] {
     [3, 2, 1, 0].map(|b| {
         let top = |one: bool| (0..16).filter(|w| (w >> b & 1 == 1) == one).map(|w| v[w]).fold(f32::MIN, f32::max);
         top(true) - top(false)

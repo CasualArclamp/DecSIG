@@ -384,7 +384,7 @@ fn pause(mode: &str) -> f64 {
     match mode {
         "ft8" => 16.0,
         "cw" | "dsc" | "hfdl" | "packet-300" | "packet-1200" => 5.0,
-        "ale-2g" | "ale-3g" => 2.5,
+        "ale-2g" | "ale-3g" | "ale-4g" => 2.5,
         _ => 2.0,
     }
 }
@@ -663,6 +663,7 @@ mod tests {
     /// A live run gives each character one time, in the right order.
     #[test]
     fn a_live_run_makes_clean_text() {
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
         let text = "THE QUICK BROWN FOX JUMPS OVER THE LAZY DOG ";
         let x = decsig_modes::rtty::modulate(&text.repeat(6), 45.45, 170.0);
         let y = chan::pass(&x, &chan::model("awgn").unwrap(), 20.0, 0.0, Rng::new(3).next_u64());
@@ -693,9 +694,13 @@ mod tests {
         assert!(good >= 5, "{good} good lines in: {got}");
     }
 
+    /// The live tests must keep up with the clock, so they run one at a time.
+    static ONE: Mutex<()> = Mutex::new(());
+
     /// A second signal gets its name soon after it starts.
     #[test]
     fn a_new_mode_replaces_the_old_one() {
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
         let mut r = Rng::new(9);
         let make = |id: &str, secs: f64, r: &mut Rng| (decsig_modes::mode(id).unwrap().generate)(r, secs);
         let mut x = make("ale-2g", 8.0, &mut r);
@@ -719,7 +724,8 @@ mod tests {
         }
         let _ = std::fs::remove_file(path);
         println!("change at {change:.1} s, name at {at:?}");
-        // 5 s also permits a slow computer. The usual time is about 2 s.
-        assert!(old && at.is_some_and(|t| t - change < 5.0), "change at {change:.1} s, name at {at:?}");
+        // The usual time is about 2 s. A CI machine is slow and has other work.
+        let most = if std::env::var_os("CI").is_some() { 8.0 } else { 4.0 };
+        assert!(old && at.is_some_and(|t| t - change < most), "change at {change:.1} s, name at {at:?}");
     }
 }

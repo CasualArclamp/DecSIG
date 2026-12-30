@@ -4,6 +4,7 @@
 
 pub mod ale;
 pub mod ale3g;
+pub mod ale4g;
 pub mod arq;
 pub mod burst;
 pub mod cis;
@@ -122,6 +123,7 @@ pub fn all() -> &'static [Mode] {
         Mode { id: "mil-188-110-16", width: 3300.0, seconds: 4.0, generate: parallel::generate_16, test: parallel::test_16 },
         Mode { id: "mil-188-110-39", width: 3300.0, seconds: 5.0, generate: parallel::generate_39, test: parallel::test_39 },
         Mode { id: "ale-3g", width: 2750.0, seconds: 2.0, generate: ale3g::generate, test: ale3g::test },
+        Mode { id: "ale-4g", width: 2900.0, seconds: 2.0, generate: ale4g::generate, test: ale4g::test },
         Mode { id: "link-11-slew", width: 2750.0, seconds: 1.0, generate: link11::generate_slew, test: link11::test_slew },
         Mode { id: "link-11-clew", width: 2750.0, seconds: 3.0, generate: link11::generate_clew, test: link11::test_clew },
         Mode { id: "cis-1200", width: 1600.0, seconds: 3.0, generate: cis::generate_1200, test: cis::test_1200 },

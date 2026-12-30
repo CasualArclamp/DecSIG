@@ -1,0 +1,8 @@
+name = "4G ALE"
+group = "Military and diplomatic"
+modulation = "PSK"
+width_hz = 2900
+baud = [2400.0]
+users = "NATO and US forces"
+description = "Wideband ALE (WALE). 8PSK bursts select a channel and set up a link (MIL-STD-188-141D, Appendix G)."
+wiki = "https://www.sigidwiki.com/wiki/Automatic_Link_Establishment_(4G_ALE_WALE)"

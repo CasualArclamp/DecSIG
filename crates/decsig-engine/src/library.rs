@@ -34,7 +34,7 @@ macro_rules! files {
 const FILES: &[(&str, &str)] = files!(
     "cw" "rtty" "psk31" "ft8" "sitor-b" "dsc" "ale-2g" "hfdl" "stanag-4285" "wefax"
     "mil-188-110" "stanag-4415" "stanag-4529" "stanag-4539" "sitor-a" "cis-50-50" "f06" "cis-12" "mil-188-110-16" "mil-188-110-39" "jt65"
-    "ale-3g" "link-11-slew" "link-11-clew" "cis-1200" "cis-3000" "drm"
+    "ale-3g" "ale-4g" "link-11-slew" "link-11-clew" "cis-1200" "cis-3000" "drm"
     "pol-arq" "arq-e3" "arq-e" "arq-n" "arq-m2-242" "arq-m2-342" "arq-m4-242" "arq-m4-342" "si-fec" "fsk-async" "rum-fec" "stanag-4481" "hng-fec" "fec-a" "datawell-buoy" "dprk-fsk-600"
     "arq6-90" "arq6-98" "swed-arq" "packet-300" "packet-1200"
 );
