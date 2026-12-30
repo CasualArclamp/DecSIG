@@ -104,7 +104,7 @@ before the change.
 ## Real clips
 
 The score uses the audio clips of the Signal Identification Wiki that were on
-the computer: 852, 30 s maximum of each. 94 clips are "proved":
+the computer: 852, 30 s maximum of each. 148 clips are "proved":
 
 - The names agree with the wiki names for almost all of these clips.
 - One selective call of ITU-R M.493-4 shows as DSC, which uses related symbols.
@@ -116,8 +116,8 @@ the computer: 852, 30 s maximum of each. 94 clips are "proved":
 - Three clips (4605 kHz, 13.045 MHz unidentified, 6.363 MHz HFXL) agree with CIS-12 or
   STANAG 4539, but their file names do not confirm it.
 
-The score ran for all clips after the FSK modes came in. No clip lost its proved name.
-157 clips are "probable". This state is not reliable: some of these names are
+The score ran for all clips after the CIS modes came in. No clip lost its proved name.
+159 clips are "probable". This state is not reliable: some of these names are
 wrong.
 
 ## Military PSK modes
