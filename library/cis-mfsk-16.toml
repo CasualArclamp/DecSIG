@@ -1,0 +1,8 @@
+name = "CIS MFSK-16 (XPB)"
+group = "Military and diplomatic"
+modulation = "MFSK"
+width_hz = 2800
+baud = [65.79]
+users = "Russian intelligence and foreign ministry"
+description = "16 tones, 175 Hz apart. Numbers stations with the name XPB."
+wiki = "https://www.sigidwiki.com/wiki/CIS_MFSK-16_XPB"

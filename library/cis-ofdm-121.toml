@@ -1,0 +1,8 @@
+name = "CIS OFDM-121"
+group = "Military and diplomatic"
+modulation = "PSK"
+width_hz = 3100
+baud = [21.33]
+users = "Russian services"
+description = "Bursts with up to 121 carriers and a guard time. Not all carriers are always in use."
+wiki = "https://www.sigidwiki.com/wiki/CIS_OFDM-121"

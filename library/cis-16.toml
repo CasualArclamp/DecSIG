@@ -1,0 +1,9 @@
+name = "CIS-16"
+group = "Military and diplomatic"
+modulation = "PSK"
+width_hz = 2700
+baud = [74.66]
+users = "Russian military"
+description = "16 carriers with BPSK, 150 Hz apart, with a gap after the lower seven."
+wiki = "https://www.sigidwiki.com/wiki/CIS-16"
+inactive = true

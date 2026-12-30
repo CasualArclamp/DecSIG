@@ -1,0 +1,9 @@
+name = "CIS-11"
+group = "Military and diplomatic"
+modulation = "FSK"
+width_hz = 700
+baud = [100.72]
+users = "Russian military"
+description = "Two tones, 500 Hz apart. Teletype in frames of 11 bits."
+wiki = "https://www.sigidwiki.com/wiki/CIS-11"
+inactive = true

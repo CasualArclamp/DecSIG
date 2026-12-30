@@ -1,0 +1,8 @@
+name = "CIS-20"
+group = "Military and diplomatic"
+modulation = "PSK"
+width_hz = 2750
+baud = [75.0]
+users = "Russian military"
+description = "20 carriers with a guard time, from the AT-3104 modem."
+wiki = "https://www.sigidwiki.com/wiki/CIS-20"

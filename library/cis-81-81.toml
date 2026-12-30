@@ -1,0 +1,9 @@
+name = "CIS 81-81"
+group = "Military and diplomatic"
+modulation = "FSK"
+width_hz = 700
+baud = [80.95]
+users = "Russian military"
+description = "Two tones, 500 Hz apart, at 81 Bd. The data has no known frame."
+wiki = "https://www.sigidwiki.com/wiki/CIS_81-81"
+inactive = true

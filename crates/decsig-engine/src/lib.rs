@@ -7,6 +7,7 @@ pub mod kiwis;
 pub mod library;
 pub mod live;
 pub mod measure;
+pub mod monitor;
 
 pub use identify::{Candidate, Report, State, identify};
 pub use library::{Entry, library};

@@ -1,0 +1,8 @@
+name = "CIS-45"
+group = "Military and diplomatic"
+modulation = "PSK"
+width_hz = 2950
+baud = [40.0, 33.33]
+users = "Russian military"
+description = "45 carriers with BPSK and a guard time, and a pilot at 3300 Hz."
+wiki = "https://www.sigidwiki.com/wiki/CIS_OFDM_HDR_Modem"

@@ -8,6 +8,7 @@ use decsig_engine::card::{self, Feed};
 use decsig_engine::kiwis::{self, Receiver};
 use decsig_engine::live::{Live, Source, Tune};
 use decsig_engine::measure::{ACF_MS, BAUD_MAX};
+use decsig_engine::monitor::{self, Monitor};
 use decsig_engine::{Report, State};
 use decsig_modes::codes::{self, Code};
 use decsig_modes::{Item, Out, Point, View};
@@ -251,6 +252,11 @@ pub struct App {
     kiwi_khz: String,
     kiwi_open: bool,
     about: bool,
+    monitor: Option<Monitor>,
+    volume: f32,
+    /// The sound output of the Monitor. Empty = the usual one.
+    output: String,
+    outputs: Vec<String>,
     card_open: bool,
     cards: Vec<String>,
     card: String,
@@ -301,6 +307,10 @@ impl App {
             kiwi_khz: "8453".into(),
             kiwi_open: false,
             about: false,
+            monitor: None,
+            volume: 0.6,
+            output: String::new(),
+            outputs: vec![],
             history: History::new(shot.is_none()),
             show_history: false,
             card_open: false,
@@ -328,8 +338,12 @@ impl App {
             Source::Card { name, .. } => name.clone(),
         };
         self.live = None;
+        let listen = self.monitor.take().is_some();
         self.history.source(matches!(s, Source::File { .. }));
         self.live = Some(Live::start(s, 1.0));
+        if listen {
+            self.listen();
+        }
         self.waterfall.clear();
         (self.report, self.view, self.khz, self.rate, self.clock) = (None, None, None, 0.0, 0.0);
         self.clear();
@@ -338,6 +352,7 @@ impl App {
     /// Stop the source. The last views and the text stay.
     fn stop(&mut self) {
         self.live = None;
+        self.monitor = None;
         self.history.finish();
         (self.status, self.failed) = ("stopped".into(), false);
     }
@@ -561,6 +576,7 @@ impl App {
                     l.set_tune(Tune { auto: !t.auto, centre: c, width: 3400.0 });
                 }
             }
+            self.monitor_bar(ui);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.selectable_label(self.about, "About").clicked() {
                     self.about = !self.about;
@@ -570,6 +586,58 @@ impl App {
                 ui.add(egui::Label::new(RichText::new(&text).color(c)).truncate()).on_hover_text(text);
             });
         });
+    }
+
+    /// Listen to the band of the decoder.
+    fn monitor_bar(&mut self, ui: &mut Ui) {
+        if self.live.is_none() {
+            return;
+        }
+        let on = self.monitor.is_some();
+        let hint = "Listen to the band-pass filter of the decoder. Right click: select the sound output";
+        let b = ui.selectable_label(on, "Monitor").on_hover_text(hint);
+        let mut again = false;
+        if b.secondary_clicked() {
+            self.outputs = monitor::outputs();
+        }
+        b.context_menu(|ui| {
+            for name in std::iter::once(&String::new()).chain(&self.outputs) {
+                let text = if name.is_empty() { "Usual output" } else { name };
+                if ui.selectable_label(self.output == *name, text).clicked() {
+                    self.output.clone_from(name);
+                    again = true;
+                    ui.close();
+                }
+            }
+        });
+        if b.clicked() && on {
+            self.monitor = None;
+        } else if b.clicked() || again {
+            self.listen();
+        }
+        if let Some(m) = &self.monitor {
+            ui.spacing_mut().slider_width = 70.0;
+            if ui.add(egui::Slider::new(&mut self.volume, 0.0..=1.0).show_value(false)).on_hover_text("Volume").changed() {
+                m.volume(self.volume * self.volume);
+            }
+            let (text, color) = match (m.error(), m.band()) {
+                (Some(e), _) => (e, BAD),
+                (None, Some(b)) => (format!("{:.0} Hz wide", b.width), DIM),
+                (None, None) => ("no sound yet".into(), DIM),
+            };
+            ui.label(RichText::new(text).color(color));
+        }
+    }
+
+    fn listen(&mut self) {
+        self.monitor = self.live.as_ref().map(|l| Monitor::start(l.tap(), &self.output, self.volume * self.volume));
+    }
+
+    /// Start with the Monitor on, at a volume of 0 to 1.
+    pub fn monitor(mut self, volume: f32) -> Self {
+        self.volume = volume;
+        self.listen();
+        self
     }
 
     fn shown_centre(&self) -> f64 {

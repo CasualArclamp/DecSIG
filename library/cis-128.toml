@@ -1,0 +1,8 @@
+name = "CIS-128"
+group = "Military and diplomatic"
+modulation = "PSK"
+width_hz = 3100
+baud = [20.97]
+users = "Russian military"
+description = "128 carriers with QAM and a guard time. A CIS-3000 burst comes first."
+wiki = "https://www.sigidwiki.com/wiki/CIS-128"

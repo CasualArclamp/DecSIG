@@ -1,0 +1,8 @@
+name = "CIS-36-50 (T-600)"
+group = "Military and diplomatic"
+modulation = "FSK"
+width_hz = 300
+baud = [50.0]
+users = "Russian military"
+description = "Russian navy teletype with characters of 7 bits."
+wiki = "https://www.sigidwiki.com/wiki/CIS-36-50"

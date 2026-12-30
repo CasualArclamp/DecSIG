@@ -4,6 +4,9 @@
 use decsig_dsp::{Rng, chan};
 use decsig_modes::all;
 
+/// These have no known frame, so the speed and the shift make them "probable" at most.
+const NO_PROOF: [&str; 2] = ["cis-40-5", "cis-81-81"];
+
 #[test]
 fn each_mode_proves_its_own_signal() {
     let mut bad = vec![];
@@ -12,7 +15,7 @@ fn each_mode_proves_its_own_signal() {
         let x = (m.generate)(&mut r, 16.0);
         let y = chan::pass(&x, &chan::model("awgn").unwrap(), 15.0, 7.0, 4);
         match (m.test)(&y) {
-            Some(f) if f.proved && f.mode == m.id => {
+            Some(f) if f.proved != NO_PROOF.contains(&m.id) && f.mode == m.id => {
                 println!("{:12} {:5.2} {:6.1} Hz  {} | {}", m.id, f.quality, f.offset_hz, f.detail, f.why)
             }
             other => bad.push(format!("{}: {:?}", m.id, other.map(|f| (f.mode, f.proved, f.quality, f.why)))),

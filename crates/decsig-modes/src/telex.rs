@@ -54,6 +54,8 @@ enum Code {
     Ccir476,
     /// Five bits of ITA2 with more bits: the parity is known, the text is not.
     Parity,
+    /// Four ones in each character. The letters are not known.
+    Four,
 }
 
 /// A system: each character of 7 bits has 3 or 4 ones, in this pattern. With a parity
@@ -77,6 +79,7 @@ const fn system(id: &'static str, code: Code, mixed: usize, pattern: &'static [u
 const SYSTEMS: &[System] = &[
     system("pol-arq", Code::Ccir476, 1, &[4], 1, 100.0, 250.0),
     system("cis-50-50", Code::Ccir476, 1, &[4], 1, 50.0, 500.0),
+    system("cis-36-50", Code::Four, 1, &[4], 1, 50.0, 200.0),
     system("arq-e3", Code::Ita3, 1, &[3, 3, 3, 3, 3, 3, 3, 4], 1, 192.0, 400.0),
     system("arq-e3", Code::Ita3, 1, &[3, 3, 3, 4], 1, 100.0, 400.0),
     system("arq-m2-242", Code::Ita3, 1, &[3, 4], 2, 96.15, 400.0),
@@ -90,8 +93,20 @@ const SYSTEMS: &[System] = &[
 ];
 
 /// The modes of this family. One run of `name` tests all of them.
-pub const IDS: &[&str] =
-    &["pol-arq", "cis-50-50", "arq-e3", "arq-m2-242", "si-fec", "arq-m2-342", "arq-m4-242", "arq-m4-342", "arq-n", "arq-e", "fsk-async"];
+pub const IDS: &[&str] = &[
+    "pol-arq",
+    "cis-50-50",
+    "cis-36-50",
+    "arq-e3",
+    "arq-m2-242",
+    "si-fec",
+    "arq-m2-342",
+    "arq-m4-242",
+    "arq-m4-342",
+    "arq-n",
+    "arq-e",
+    "fsk-async",
+];
 
 /// The distance of a repeated character in SI-FEC: 15 characters later, inverted.
 const REPEAT: usize = 105;
@@ -160,14 +175,14 @@ fn letter(code: Code, w: u8, figures: &mut bool) -> char {
             if *figures { place.map_or(v.1, |p| FIGS[p]) } else { v.1 }
         }),
         Code::Ccir476 => CODES.iter().find(|v| v.0 == w).map(|v| if *figures { v.2 } else { v.1 }),
-        Code::Parity => None,
+        Code::Parity | Code::Four => None,
     };
     c.filter(|c| *c == b'\n' || (32..127).contains(c)).map_or('\0', char::from)
 }
 
 /// The text of each channel: single characters, or full lines when there are more.
 fn text(b: &[u8], s: &System, f: &Fit, time: impl Fn(usize) -> f64) -> Vec<Item> {
-    if s.code == Code::Parity {
+    if matches!(s.code, Code::Parity | Code::Four) {
         return vec![];
     }
     let n = s.pattern.len();
@@ -255,7 +270,8 @@ pub fn name(mut found: Found, shift: f64) -> Found {
     let usual = |id: &str| match id {
         // SITOR has the same characters at 100 Bd and 170 Hz.
         "pol-arq" => [100.0, 150.0, 200.0].into_iter().any(near) && shift > 190.0,
-        "cis-50-50" => near(50.0),
+        "cis-50-50" => near(50.0) && shift > 380.0,
+        "cis-36-50" => [36.0, 50.0, 75.0].into_iter().any(near) && shift < 330.0,
         "si-fec" => bits.len() > 3 * REPEAT && same(&bits, REPEAT) < 0.35,
         "arq-m2-242" => bits.len() <= 3 * REPEAT || same(&bits, REPEAT) >= 0.35,
         _ => true,
@@ -293,6 +309,8 @@ pub fn name(mut found: Found, shift: f64) -> Found {
         && different >= 8
         && words >= 30
         && baud > 60.0
+        // This one is CIS-11.
+        && !((baud / 100.72 - 1.0).abs() < 0.0025 && (470.0..540.0).contains(&shift))
     {
         found.mode = "fsk-async";
         found.proved = true;
@@ -362,7 +380,7 @@ fn make(s: &System, r: &mut Rng, secs: f64) -> Vec<C32> {
                 let w = w.map_or(ITA3_IDLE[1], |v| v.0);
                 if ones == 4 { w ^ 0x7F } else { w }
             }
-            Code::Ccir476 => CODES.iter().find(|v| v.1 == c && c != b'\r').map_or(LETTERS, |v| v.0).reverse_bits() >> 1,
+            Code::Ccir476 | Code::Four => CODES.iter().find(|v| v.1 == c && c != b'\r').map_or(LETTERS, |v| v.0).reverse_bits() >> 1,
             Code::Parity => {
                 let v = LTRS.iter().position(|l| *l == c).unwrap_or(0) as u8;
                 let w = v << 1;
@@ -415,6 +433,7 @@ macro_rules! modes {
 modes! {
     "pol-arq" pol_arq test_pol_arq
     "cis-50-50" cis_50 test_cis_50
+    "cis-36-50" cis_36 test_cis_36
     "arq-e3" arq_e3 test_arq_e3
     "arq-m2-242" m2_242 test_m2_242
     "si-fec" si_fec test_si_fec
@@ -463,7 +482,7 @@ mod tests {
                     _ => None,
                 })
                 .collect();
-            if s.code != Code::Parity {
+            if !matches!(s.code, Code::Parity | Code::Four) {
                 assert!(text.contains("CQ DE STATION ONE K"), "{}: {text}", s.id);
             }
         }

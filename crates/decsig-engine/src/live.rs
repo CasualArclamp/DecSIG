@@ -6,6 +6,7 @@
 use crate::card::{Card, Feed};
 use crate::identify::{AUDIO_CENTRES, BROADCAST, CHANNEL, Report, State, identify, is_wide, try_mode};
 use crate::measure::{band, measure};
+use crate::monitor::Band;
 use decdrm_kiwi::{KiwiAddress, KiwiConfig, KiwiState, KiwiStream};
 use decsig_dsp::file::{Kind, read};
 use decsig_dsp::{C32, channel, spec};
@@ -158,6 +159,11 @@ impl Live {
         self.shared.tune.lock().unwrap().0
     }
 
+    /// A second reader of the source, for the Monitor.
+    pub fn tap(&self) -> Tap {
+        Tap { shared: self.shared.clone(), at: 0 }
+    }
+
     pub fn set_tune(&self, t: Tune) {
         let mut g = self.shared.tune.lock().unwrap();
         g.0 = t;
@@ -176,6 +182,47 @@ impl Live {
         };
         let (centre, width) = edges(&x, rate, hz).unwrap_or((hz, 500.0));
         self.set_tune(Tune { centre, width: (width * 1.2 + 100.0).max(200.0), auto: false });
+    }
+}
+
+/// Reads the new samples and the band of the decoder.
+pub struct Tap {
+    shared: Arc<Shared>,
+    at: u64,
+}
+
+impl Tap {
+    /// New samples, their rate, I/Q or audio, and the band. Nothing when there is no news.
+    pub fn take(&mut self) -> Option<(Vec<C32>, f64, bool, Band)> {
+        let tune = self.shared.tune.lock().unwrap().0;
+        let (rate, iq, band) = {
+            let v = self.shared.view.lock().unwrap();
+            let band = match (&v.report, tune.auto) {
+                (_, false) => Band { centre: tune.centre, width: tune.width },
+                (Some(r), _) => {
+                    let named = r.top().filter(|t| t.state != State::Unknown).and_then(|t| Some((r.found.as_ref()?, t)));
+                    match named {
+                        Some((f, t)) => Band { centre: v.centre + f.offset_hz, width: t.entry.width_hz * 1.15 + 60.0 },
+                        None => Band { centre: v.centre + r.measured.centre_hz, width: r.measured.width_hz * 1.1 + 60.0 },
+                    }
+                }
+                // Nothing has a name yet: all of a voice channel.
+                (None, _) => Band { centre: if v.iq { 0.0 } else { 1600.0 }, width: 3000.0 },
+            };
+            (v.rate, v.iq, band)
+        };
+        if rate <= 0.0 {
+            return None;
+        }
+        let m = self.shared.memory.lock().unwrap();
+        let end = m.base + m.x.len() as u64;
+        // The first call, or a long pause: start near the newest sample.
+        if self.at < m.base || end - self.at.min(end) > (2.0 * rate) as u64 {
+            self.at = end;
+        }
+        let x = m.x[(self.at - m.base) as usize..].to_vec();
+        self.at = end;
+        (!x.is_empty()).then_some((x, rate, iq, band))
     }
 }
 

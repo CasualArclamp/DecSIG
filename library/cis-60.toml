@@ -1,0 +1,8 @@
+name = "CIS-60"
+group = "Military and diplomatic"
+modulation = "PSK"
+width_hz = 2800
+baud = [35.56]
+users = "Russian military"
+description = "60 carriers with 8PSK and a guard time, and a pilot at 3300 Hz."
+wiki = "https://www.sigidwiki.com/wiki/CIS_OFDM_HDR_Modem"

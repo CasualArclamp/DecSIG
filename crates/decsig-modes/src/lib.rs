@@ -8,6 +8,7 @@ pub mod ale4g;
 pub mod arq;
 pub mod burst;
 pub mod cis;
+pub mod cisfsk;
 pub mod codes;
 pub mod cw;
 pub mod drm;
@@ -19,6 +20,8 @@ pub mod ft8;
 pub mod hfdl;
 pub mod link11;
 pub mod m110a;
+pub mod mfsk;
+pub mod ofdm;
 pub mod packet;
 pub mod packet_radio;
 pub mod parallel;
@@ -128,6 +131,27 @@ pub fn all() -> &'static [Mode] {
         Mode { id: "link-11-clew", width: 2750.0, seconds: 3.0, generate: link11::generate_clew, test: link11::test_clew },
         Mode { id: "cis-1200", width: 1600.0, seconds: 3.0, generate: cis::generate_1200, test: cis::test_1200 },
         Mode { id: "cis-3000", width: 3600.0, seconds: 1.5, generate: cis::generate_3000, test: cis::test_3000 },
+        Mode { id: "cis-20", width: 2800.0, seconds: 5.0, generate: ofdm::cis20, test: ofdm::test_20 },
+        Mode { id: "cis-45", width: 3000.0, seconds: 5.0, generate: ofdm::cis45, test: ofdm::test_45 },
+        Mode { id: "cis-60", width: 3000.0, seconds: 5.0, generate: ofdm::cis60, test: ofdm::test_60 },
+        Mode { id: "cis-93", width: 3000.0, seconds: 5.0, generate: ofdm::cis93, test: ofdm::test_93 },
+        Mode { id: "cis-112", width: 3000.0, seconds: 5.0, generate: ofdm::cis112, test: ofdm::test_112 },
+        Mode { id: "cis-128", width: 3100.0, seconds: 5.0, generate: ofdm::cis128, test: ofdm::test_128 },
+        Mode { id: "cis-ofdm-121", width: 3100.0, seconds: 5.0, generate: ofdm::ofdm121, test: ofdm::test_121 },
+        Mode { id: "cis-mfsk-11", width: 2900.0, seconds: 5.0, generate: mfsk::mfsk11, test: mfsk::test_11 },
+        Mode { id: "cis-mfsk-16", width: 2900.0, seconds: 5.0, generate: mfsk::mfsk16, test: mfsk::test_16 },
+        Mode { id: "cis-mfsk-20", width: 900.0, seconds: 8.0, generate: mfsk::mfsk20, test: mfsk::test_20 },
+        Mode { id: "cis-mfsk-21-13", width: 3200.0, seconds: 6.0, generate: mfsk::mfsk21, test: mfsk::test_21 },
+        Mode { id: "cis-mfsk-68", width: 3300.0, seconds: 5.0, generate: mfsk::mfsk68, test: mfsk::test_68 },
+        Mode { id: "crowd36", width: 1500.0, seconds: 8.0, generate: mfsk::crowd36, test: mfsk::test_crowd },
+        Mode { id: "cis-16", width: 2700.0, seconds: 5.0, generate: ofdm::cis16, test: ofdm::test_16 },
+        Mode { id: "cis-11", width: 1000.0, seconds: 6.0, generate: cisfsk::cis11, test: cisfsk::test_11 },
+        Mode { id: "cis-14", width: 1000.0, seconds: 6.0, generate: cisfsk::cis14, test: cisfsk::test_14 },
+        Mode { id: "cis-40-5", width: 800.0, seconds: 8.0, generate: cisfsk::cis40, test: cisfsk::test_40 },
+        Mode { id: "cis-81-81", width: 900.0, seconds: 6.0, generate: cisfsk::cis81, test: cisfsk::test_81 },
+        Mode { id: "cis-3x144", width: 2600.0, seconds: 5.0, generate: cisfsk::cis3x144, test: cisfsk::test_3x144 },
+        Mode { id: "cis-3xbaudot", width: 2500.0, seconds: 5.0, generate: cisfsk::cis3xbaudot, test: cisfsk::test_3xbaudot },
+        Mode { id: "cis-36-50", width: 500.0, seconds: 10.0, generate: telex::cis_36, test: telex::test_cis_36 },
         Mode { id: "drm", width: 10_000.0, seconds: 3.0, generate: drm::generate, test: drm::test },
         Mode { id: "wefax", width: 1200.0, seconds: 8.0, generate: fax::generate, test: fax::test },
         Mode { id: "pol-arq", width: 450.0, seconds: 8.0, generate: telex::pol_arq, test: telex::test_pol_arq },

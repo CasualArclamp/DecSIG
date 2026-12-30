@@ -1,0 +1,8 @@
+name = "CIS-93"
+group = "Military and diplomatic"
+modulation = "PSK"
+width_hz = 3000
+baud = [22.22]
+users = "Russian military"
+description = "93 carriers with QPSK and a guard time, and a pilot at 3300 Hz."
+wiki = "https://www.sigidwiki.com/wiki/CIS_OFDM_HDR_Modem"

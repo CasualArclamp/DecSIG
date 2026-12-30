@@ -1,0 +1,8 @@
+name = "CIS MFSK-21-13"
+group = "Military and diplomatic"
+modulation = "MFSK"
+width_hz = 2625
+baud = [31.25, 15.63, 62.5]
+users = "Russian services"
+description = "A part with 21 tones, 125 Hz apart, and a part with 13 tones, 250 Hz apart."
+wiki = "https://www.sigidwiki.com/wiki/CIS_MFSK-21-13"

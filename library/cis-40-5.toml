@@ -1,0 +1,9 @@
+name = "CIS-40.5"
+group = "Military and diplomatic"
+modulation = "FSK"
+width_hz = 600
+baud = [40.5]
+users = "Russian military"
+description = "Two tones, 500 Hz apart. The data has no known frame."
+wiki = "https://www.sigidwiki.com/wiki/CIS-40.5"
+inactive = true

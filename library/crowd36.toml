@@ -1,0 +1,8 @@
+name = "CROWD36 (Serdolik)"
+group = "Military and diplomatic"
+modulation = "MFSK"
+width_hz = 1450
+baud = [10.0, 20.0, 40.0]
+users = "Russian diplomatic and intelligence services"
+description = "Up to 36 tones, 40 Hz apart. The other name is CIS-36."
+wiki = "https://www.sigidwiki.com/wiki/Serdolik"

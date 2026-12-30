@@ -1,0 +1,9 @@
+name = "CIS 3x144 VFT"
+group = "Military and diplomatic"
+modulation = "FSK"
+width_hz = 2450
+baud = [145.09]
+users = "Russian military"
+description = "Three two-tone channels with 144 Bd in one voice channel."
+wiki = "https://www.sigidwiki.com/wiki/CIS_VFT_3x144"
+inactive = true

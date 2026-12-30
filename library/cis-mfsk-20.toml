@@ -1,0 +1,8 @@
+name = "CIS MFSK-20 (XPA)"
+group = "Military and diplomatic"
+modulation = "MFSK"
+width_hz = 800
+baud = [10.0, 20.0]
+users = "Russian intelligence"
+description = "20 tones, 40 Hz apart. Numbers stations with the name XPA."
+wiki = "https://www.sigidwiki.com/wiki/CIS_MFSK-20_XPA"

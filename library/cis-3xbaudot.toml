@@ -1,0 +1,9 @@
+name = "CIS 3xBaudot VFT"
+group = "Military and diplomatic"
+modulation = "FSK"
+width_hz = 2400
+baud = [100.85]
+users = "Russian military"
+description = "Three two-tone teletype channels in one voice channel."
+wiki = "https://www.sigidwiki.com/wiki/CIS_3xBaudot-50_VFT"
+inactive = true

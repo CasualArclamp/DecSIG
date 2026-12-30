@@ -1,0 +1,8 @@
+name = "CIS-112"
+group = "Military and diplomatic"
+modulation = "PSK"
+width_hz = 3000
+baud = [22.22]
+users = "Russian military"
+description = "112 carriers with QPSK and a guard time. Tones and a 56-carrier signal come first."
+wiki = "https://www.sigidwiki.com/wiki/CIS-112"

@@ -1,0 +1,9 @@
+name = "CIS-14"
+group = "Military and diplomatic"
+modulation = "FSK"
+width_hz = 700
+baud = [95.76]
+users = "Russian military"
+description = "Two tones, about 500 Hz apart. Two teletype channels in frames of 14 bits."
+wiki = "https://www.sigidwiki.com/wiki/CIS-14"
+inactive = true

@@ -1,0 +1,8 @@
+name = "CIS MFSK-68"
+group = "Military and diplomatic"
+modulation = "MFSK"
+width_hz = 3200
+baud = [46.88]
+users = "Russian military"
+description = "68 tones, 46.9 Hz apart."
+wiki = "https://www.sigidwiki.com/wiki/CIS_MFSK-68"

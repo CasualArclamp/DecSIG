@@ -1,0 +1,8 @@
+name = "CIS MFSK-11"
+group = "Military and diplomatic"
+modulation = "MFSK"
+width_hz = 2750
+baud = [125.0]
+users = "Russian services"
+description = "11 tones, 250 Hz apart."
+wiki = "https://www.sigidwiki.com/wiki/CIS_MFSK-11"

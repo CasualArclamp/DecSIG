@@ -28,6 +28,21 @@ AWGN:
 | ARQ-M2-242, ARQ-M2-342, SI-FEC, ARQ-N | 0 | 0 | 10 | 10 |
 | ARQ-E | 0 | 0 | 5 | 10 |
 | CIS-50-50 | 0 | 0 | 0 | 10 |
+| 4G ALE, SITOR-A, ARQ6-90, ARQ6-98 | 10 | 10 | 10 | 10 |
+| SWED-ARQ, packet 300 Bd | 0 | 10 | 10 | 10 |
+| Packet 1200 Bd | 0 | 0 | 10 | 10 |
+| CIS-20, CIS-45, CIS-60, CIS-93 | 0 | 9 to 10 | 10 | 10 |
+| CIS-112, CIS-128, CIS OFDM-121 | 0 | 0 | 10 | 10 |
+| CIS-16 | 0 | 0 | 0 | 9 |
+| CIS-11 | 9 | 10 | 10 | 10 |
+| CIS-14 | 7 | 8 | 8 | 8 |
+| CIS-36-50, CIS 3xBaudot VFT | 0 | 10 | 10 | 10 |
+| CIS 3x144 VFT | 0 | 0 | 10 | 10 |
+| CIS MFSK-20 | 10 | 10 | 10 | 10 |
+| CIS MFSK-21-13 | 7 | 10 | 10 | 10 |
+| CIS MFSK-16, CIS MFSK-68 | 0 | 8 to 10 | 10 | 10 |
+| CROWD36 | 4 | 10 | 10 | 10 |
+| CIS MFSK-11 | 0 | 2 | 10 | 10 |
 
 Fading (ITU-R F.1487, mid-latitude, moderate):
 
@@ -54,6 +69,27 @@ Fading (ITU-R F.1487, mid-latitude, moderate):
 | ARQ-M4-242, ARQ-M4-342, POL-ARQ | 0 | 0 | 1 to 3 | 4 to 5 |
 | ARQ-M2, SI-FEC, ARQ-N, ARQ-E, ARQ-E3 | 0 | 0 | 0 to 1 | 1 to 2 |
 | CIS-50-50 | 0 | 0 | 0 | 0 |
+| 4G ALE | 10 | 10 | 10 | 10 |
+| SITOR-A, ARQ6-98 | 5 to 8 | 8 to 9 | 8 to 9 | 7 to 8 |
+| ARQ6-90 | 0 | 0 | 1 | 1 |
+| SWED-ARQ | 0 | 2 | 3 | 5 |
+| Packet 300 Bd | 0 | 3 | 9 | 10 |
+| Packet 1200 Bd | 0 | 0 | 9 | 10 |
+| CIS-20, CIS-45 | 0 | 7 to 8 | 10 | 10 |
+| CIS-60, CIS-93 | 0 | 3 to 5 | 10 | 10 |
+| CIS-112, CIS-128, CIS OFDM-121 | 0 | 0 | 8 to 10 | 10 |
+| CIS-16 | 0 | 0 | 0 | 1 |
+| CIS-11, CIS-14 | 0 | 0 to 1 | 2 to 3 | 3 to 4 |
+| CIS-36-50, CIS 3xBaudot VFT | 0 | 0 | 4 | 8 |
+| CIS 3x144 VFT | 0 | 0 | 0 | 7 |
+| CIS MFSK-20 | 1 | 10 | 10 | 10 |
+| CIS MFSK-21-13 | 0 | 7 | 10 | 10 |
+| CIS MFSK-16, CIS MFSK-68 | 0 | 0 to 1 | 10 | 10 |
+| CROWD36 | 2 | 5 | 10 | 10 |
+| CIS MFSK-11 | 0 | 0 | 0 | 9 |
+
+The curves of the CIS modes are from before the last changes to their rules for radars and
+rare tones. CIS-40.5 and CIS 81-81 have no known frame, so their name is never "proved".
 
 CW, RTTY, WEFAX, DRM, the FSK teleprinter modes and the parallel modes do not reach the -5 dB target. SITOR-B and
 DSC reach it only without fading. A parallel mode divides its power between its tones,
@@ -145,10 +181,39 @@ clips gave these results:
   confirms it.
 - RUM-FEC, STANAG 4481 FSK, HNG-FEC, FEC-A, Datawell buoys and North Korean FSK 600 are
   only "probable": the baud, the shift and the bit period agree, but there is no proof.
-- These clips have no name yet: SITOR-A, SWED-ARQ, ARQ6-90, ARQ6-98, SI-ARQ, HC-ARQ,
-  DUP-ARQ, RAC-ARQ, TT2300 and CIS-14.
+- These clips have no name yet: SI-ARQ, HC-ARQ, DUP-ARQ, RAC-ARQ and TT2300.
 - One Russian clip (VEZHA) shows as HNG-FEC, "probable". This is probably wrong.
 - Fading stops the FSK reader. Its tone filters have no equaliser.
+
+## CIS modes
+
+The values are from the wiki and from measurements on its clips. DecSIG shows the symbols,
+the tone numbers or the bits. The content has no public description, so there is no text.
+
+| Mode | Real clips | Proof |
+|---|---|---|
+| CIS-16, CIS-20, CIS-45, CIS-93 | All "proved" | Guard time, speed and carriers |
+| CIS-60 | Traffic "proved", idle has no name | Guard time, speed and carriers |
+| CIS-112, CIS-128, CIS OFDM-121 | All "proved" | Guard time, speed and carriers |
+| CIS-11, CIS-14 | All "proved" | A fixed bit in each 11 or 14 bits |
+| CIS 3x144 VFT | 2 of 2 | Three channels with the same clock |
+| CIS 3xBaudot VFT | 1 clip, only its first 20 s | Three channels with the same clock |
+| CIS MFSK-16 (XPB), MFSK-20 (XPA), MFSK-21-13, CROWD36 | All "proved" | Tone grid and clock |
+| CIS MFSK-11 | 1 "proved", 1 "probable" | Tone grid and clock |
+| CIS-36-50 | 1 of 3, near the limit | Four ones in each 7 bits |
+| CIS-40.5, CIS 81-81 | "Probable" | Speed and shift only |
+| CIS MFSK-68 | Not confirmed, 2 clips have no name | Tone grid and clock |
+
+- No name yet: CIS-48, CIS-300, CIS-1280, CIS 3x100 VFT, the Russian diplomatic VFT PSK
+  and CIS-5275.
+- CIS FTM-4 is wider than the 12 kHz channel of DecSIG.
+- The wiki marks CIS-11, 14, 16, 40.5, 300, 1280, 81-81 and the three VFT modes as
+  inactive.
+
+## 4G ALE
+
+The two real clips (Deep and Fast) are "proved". 192 coded bits agree with the standard,
+but the check at the end does not. The content of these calls is probably protected.
 
 ## Unknown FSK
 

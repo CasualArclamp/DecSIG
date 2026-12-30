@@ -1,7 +1,7 @@
 // made by CasualArclamp
 //! The DecSIG window.
 //!
-//! decsig-gui [FILE] [--kiwi HOST:PORT --khz F] [--card NAME --feed audio|right|iq|qi] [--iq | --audio] [--shot FILE.png --after S] [--receivers] [--size W,H] [--code strings|ascii|ita2|...]
+//! decsig-gui [FILE] [--kiwi HOST:PORT --khz F] [--card NAME --feed audio|right|iq|qi] [--iq | --audio] [--shot FILE.png --after S] [--receivers] [--monitor VOLUME] [--size W,H] [--code strings|ascii|ita2|...]
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod app;
@@ -36,6 +36,7 @@ fn main() -> eframe::Result {
         let (w, h) = v.split_once(',')?;
         Some([w.parse().ok()?, h.parse().ok()?])
     });
+    let monitor = value("--monitor").and_then(|v| v.parse().ok());
     let history = a.iter().any(|v| v == "--history");
     let about = a.iter().any(|v| v == "--about");
     let list = a.iter().any(|v| v == "--receivers");
@@ -66,6 +67,7 @@ fn main() -> eframe::Result {
         Box::new(move |cc| {
             let app = app::App::new(cc, source, shot.map(|s| (s.into(), after)), show);
             let app = if history { app.history() } else { app };
+            let app = if let Some(v) = monitor { app.monitor(v) } else { app };
             let app = if about { app.about() } else { app };
             Ok(Box::new(if list { app.receivers() } else { app }))
         }),
