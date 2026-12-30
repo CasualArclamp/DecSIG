@@ -4,6 +4,7 @@
 use crate::look::{APP, AXIS, BAD, BAR, DIM, GOOD, HEAD, LINE, SELECT, TEXT, WARN, WELL, font};
 use crate::views::{Dots, Graph, Mark, Picture, Waterfall, snap};
 use decsig_dsp::file::Kind;
+use decsig_engine::card::{self, Feed};
 use decsig_engine::kiwis::{self, Receiver};
 use decsig_engine::live::{Live, Source, Tune};
 use decsig_engine::measure::{ACF_MS, BAUD_MAX};
@@ -234,6 +235,11 @@ pub struct App {
     kiwi: String,
     kiwi_khz: String,
     kiwi_open: bool,
+    card_open: bool,
+    cards: Vec<String>,
+    card: String,
+    feed: Feed,
+    card_khz: String,
     kiwis: Kiwis,
     shot: Option<(PathBuf, f64)>,
     asked: bool,
@@ -249,7 +255,7 @@ impl App {
             khz: None,
             rate: 0.0,
             iq: false,
-            status: "Open a file or connect to a KiwiSDR".into(),
+            status: "Open a file, a sound card or a KiwiSDR".into(),
             failed: false,
             report: None,
             centre: 0.0,
@@ -278,6 +284,11 @@ impl App {
             kiwi: String::new(),
             kiwi_khz: "8453".into(),
             kiwi_open: false,
+            card_open: false,
+            cards: vec![],
+            card: String::new(),
+            feed: Feed::default(),
+            card_khz: String::new(),
             kiwis: Kiwis::default(),
             shot,
             asked: false,
@@ -294,6 +305,8 @@ impl App {
         self.name = match &s {
             Source::File { path, .. } => path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
             Source::Kiwi { address, .. } => format!("KiwiSDR {address}"),
+            Source::Card { name, .. } if name.is_empty() => "Sound card".into(),
+            Source::Card { name, .. } => name.clone(),
         };
         self.live = None;
         self.live = Some(Live::start(s, 1.0));
@@ -382,6 +395,13 @@ impl App {
         }
     }
 
+    fn list_cards(&mut self) {
+        self.cards = card::devices();
+        if !self.cards.contains(&self.card) {
+            self.card = self.cards.first().cloned().unwrap_or_default();
+        }
+    }
+
     /// Open the list of KiwiSDR receivers.
     pub fn receivers(mut self) -> Self {
         (self.kiwi_open, self.kiwis.shown) = (true, true);
@@ -399,7 +419,33 @@ impl App {
             {
                 self.open(Source::File { path: p, kind: Kind::Auto, again: true });
             }
+            if ui.selectable_label(self.card_open, "Sound card").clicked() {
+                self.card_open = !self.card_open;
+                self.kiwi_open = false;
+                self.kiwis.shown = false;
+                self.list_cards();
+            }
+            if self.card_open {
+                egui::ComboBox::from_id_salt("card").width(220.0).truncate().selected_text(&self.card).show_ui(ui, |ui| {
+                    for c in &self.cards {
+                        ui.selectable_value(&mut self.card, c.clone(), c);
+                    }
+                });
+                egui::ComboBox::from_id_salt("feed").width(130.0).selected_text(self.feed.name()).show_ui(ui, |ui| {
+                    for f in Feed::ALL {
+                        ui.selectable_value(&mut self.feed, f, f.name());
+                    }
+                });
+                ui.add(egui::TextEdit::singleline(&mut self.card_khz).hint_text("tuned").desired_width(64.0))
+                    .on_hover_text("The frequency of 0 Hz: the dial of a USB receiver, or the centre of the I/Q. It can be empty.");
+                ui.label("kHz");
+                if ui.add_enabled(!self.card.is_empty(), egui::Button::new("Start")).clicked() {
+                    let khz = self.card_khz.trim().parse().ok();
+                    self.open(Source::Card { name: self.card.clone(), feed: self.feed, khz });
+                }
+            }
             if ui.selectable_label(self.kiwi_open, "KiwiSDR").clicked() {
+                self.card_open = false;
                 self.kiwi_open = !self.kiwi_open;
                 self.kiwis.shown = self.kiwi_open;
                 if self.kiwi_open && self.kiwis.list.is_empty() {

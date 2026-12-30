@@ -1,6 +1,7 @@
 // made by CasualArclamp
 //! The DecSIG engine: measure a channel, name it, decode it.
 
+pub mod card;
 pub mod identify;
 pub mod kiwis;
 pub mod library;

@@ -12,6 +12,8 @@ pub enum Slot {
     Known(C32),
     /// Data with a scrambler value.
     Data(u8),
+    /// Not used.
+    Skip,
 }
 
 /// The set of the data symbols.
@@ -203,6 +205,7 @@ pub fn equalise(z: &[C32], start: i64, slots: &[Slot], set: Set, learn: usize) -
                 let flip = turn == 1 && (v * s.conj()).re < 0.0;
                 (if flip { -s } else { s }, true, v * s.conj(), 0)
             }
+            Slot::Skip => (C32::ZERO, false, C32::ONE, 0),
             Slot::Data(scr) => {
                 let clean = if matches!(set, Set::Psk(_)) { v * psk(scr.into(), 8).conj() } else { v };
                 let want = decide(set, scr, v);

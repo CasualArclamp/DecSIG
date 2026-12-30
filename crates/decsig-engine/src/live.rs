@@ -3,6 +3,7 @@
 //!
 //! All times are seconds since the start of the source.
 
+use crate::card::{Card, Feed};
 use crate::identify::{AUDIO_CENTRES, Report, State, identify, try_mode};
 use crate::measure::{band, measure};
 use decdrm_kiwi::{KiwiAddress, KiwiConfig, KiwiState, KiwiStream};
@@ -28,8 +29,21 @@ pub const ROW_BINS: usize = 4096;
 
 #[derive(Clone, Debug)]
 pub enum Source {
-    File { path: PathBuf, kind: Kind, again: bool },
-    Kiwi { address: String, khz: f64 },
+    File {
+        path: PathBuf,
+        kind: Kind,
+        again: bool,
+    },
+    Kiwi {
+        address: String,
+        khz: f64,
+    },
+    /// A sound card. No name = the usual one. `khz` is the frequency of 0 Hz, if known.
+    Card {
+        name: String,
+        feed: Feed,
+        khz: Option<f64>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -111,6 +125,7 @@ impl Live {
             let r = match source {
                 Source::File { path, kind, again } => run_file(&s, &path, kind, again, speed),
                 Source::Kiwi { address, khz } => run_kiwi(&s, &address, khz),
+                Source::Card { name, feed, khz } => run_card(&s, &name, feed, khz),
             };
             let mut v = s.view.lock().unwrap();
             v.ended = true;
@@ -276,6 +291,29 @@ fn run_file(s: &Shared, path: &std::path::Path, kind: Kind, again: bool, speed: 
                 (v.wait, v.cut) = (false, now);
                 (start, sent) = (Instant::now(), 0);
             }
+        }
+        std::thread::sleep(Duration::from_millis(8));
+    }
+    Ok(())
+}
+
+fn run_card(s: &Shared, name: &str, feed: Feed, khz: Option<f64>) -> Result<(), String> {
+    let mut card = Card::open(name, feed)?;
+    let rate = card.rate;
+    {
+        let mut v = s.view.lock().unwrap();
+        (v.rate, v.iq, v.khz) = (rate, feed.iq(), khz);
+        v.status = format!("{}, {:.0} kHz rate", feed.name(), rate / 1000.0);
+    }
+    let mut p = Painter { next: rate / ROWS_PER_SECOND, hop: rate / ROWS_PER_SECOND };
+    let mut last = Instant::now();
+    while !s.stop.load(Ordering::Relaxed) {
+        let x = card.take();
+        if !x.is_empty() {
+            last = Instant::now();
+            receive(s, &mut p, &x, rate);
+        } else if last.elapsed() > Duration::from_secs(5) {
+            return Err(card.error().unwrap_or_else(|| "the sound card gives no samples".into()));
         }
         std::thread::sleep(Duration::from_millis(8));
     }

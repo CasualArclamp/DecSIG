@@ -1,7 +1,7 @@
 // made by CasualArclamp
 //! The DecSIG window.
 //!
-//! decsig-gui [FILE] [--kiwi HOST:PORT --khz F] [--iq | --audio] [--shot FILE.png --after S] [--receivers] [--size W,H] [--code strings|ascii|ita2|...]
+//! decsig-gui [FILE] [--kiwi HOST:PORT --khz F] [--card NAME --feed audio|right|iq|qi] [--iq | --audio] [--shot FILE.png --after S] [--receivers] [--size W,H] [--code strings|ascii|ita2|...]
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod app;
@@ -9,6 +9,7 @@ mod look;
 mod views;
 
 use decsig_dsp::file::Kind;
+use decsig_engine::card::Feed;
 use decsig_engine::live::Source;
 use eframe::egui;
 
@@ -25,6 +26,8 @@ fn main() -> eframe::Result {
     };
     let kiwi = value("--kiwi");
     let khz = value("--khz").and_then(|v| v.parse().ok());
+    let card = value("--card");
+    let feed = value("--feed").and_then(|v| Feed::parse(&v)).unwrap_or_default();
     let shot = value("--shot");
     let show = value("--code").and_then(|v| app::Show::parse(&v));
     let after: f64 = value("--after").and_then(|v| v.parse().ok()).unwrap_or(10.0);
@@ -40,9 +43,10 @@ fn main() -> eframe::Result {
     } else {
         Kind::Auto
     };
-    let source = match (kiwi, a.iter().find(|v| !v.starts_with("--"))) {
-        (Some(address), _) => Some(Source::Kiwi { address, khz: khz.unwrap_or(8453.0) }),
-        (None, Some(f)) => Some(Source::File { path: f.into(), kind, again: true }),
+    let source = match (kiwi, card, a.iter().find(|v| !v.starts_with("--"))) {
+        (_, Some(name), _) => Some(Source::Card { name, feed, khz }),
+        (Some(address), None, _) => Some(Source::Kiwi { address, khz: khz.unwrap_or(8453.0) }),
+        (None, None, Some(f)) => Some(Source::File { path: f.into(), kind, again: true }),
         _ => None,
     };
     let options = eframe::NativeOptions {

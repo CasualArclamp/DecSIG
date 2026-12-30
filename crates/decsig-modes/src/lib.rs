@@ -16,6 +16,7 @@ pub mod psk31;
 pub mod rls;
 pub mod rtty;
 pub mod s4285;
+pub mod s4539;
 pub mod serial;
 pub mod sitor;
 pub mod tables;
@@ -104,6 +105,7 @@ pub fn all() -> &'static [Mode] {
         Mode { id: "stanag-4529", width: 1400.0, seconds: 5.0, generate: s4285::generate_4529, test: s4285::test_4529 },
         Mode { id: "mil-188-110", width: 2750.0, seconds: 3.0, generate: m110a::generate, test: m110a::test },
         Mode { id: "stanag-4415", width: 2750.0, seconds: 4.0, generate: m110a::generate_4415, test: m110a::test_4415 },
+        Mode { id: "stanag-4539", width: 2750.0, seconds: 4.0, generate: s4539::generate, test: s4539::test },
         Mode { id: "wefax", width: 1200.0, seconds: 8.0, generate: fax::generate, test: fax::test },
     ];
     M
