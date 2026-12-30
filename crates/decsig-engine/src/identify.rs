@@ -106,7 +106,12 @@ pub fn try_mode(x: &[C32], id: &str, centre: f64, width: f64) -> Option<Found> {
 pub fn identify(x: &[C32], hints: &[f64]) -> Report {
     let measured = measure(x);
     let mut centres = vec![measured.centre_hz];
-    centres.extend(hints);
+    // The wide modes search 120 Hz to each side, so centres near each other are not necessary.
+    for h in hints {
+        if centres.iter().all(|c: &f64| (c - h).abs() > 70.0) {
+            centres.push(*h);
+        }
+    }
     let tests: Vec<(&'static str, Option<Found>)> = std::thread::scope(|s| {
         let jobs: Vec<_> = decsig_modes::all()
             .iter()
@@ -114,7 +119,12 @@ pub fn identify(x: &[C32], hints: &[f64]) -> Report {
                 let (measured, centres) = (&measured, &centres);
                 let job = s.spawn(move || {
                     // Only the wide modes need more than one centre: the others search for it.
-                    let n = if m.width > 1000.0 { centres.len() } else { 1 };
+                    let n = match m.width {
+                        // The parallel modes search the full channel.
+                        w if w > 3000.0 => centres.len().min(2),
+                        w if w > 1000.0 => centres.len(),
+                        _ => 1,
+                    };
                     centres[..n]
                         .iter()
                         .filter_map(|c| try_mode(x, m.id, *c, measured.width_hz))

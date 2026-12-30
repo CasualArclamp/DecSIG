@@ -137,9 +137,9 @@ fn find(x: &[C32], k: &Kind) -> Option<Found> {
     let sum = |a: &[f32]| (a.iter().sum::<f32>() - a.len() as f32) / (a.len() as f32).sqrt();
     let look = |tune: f64| {
         let first = -edge + tune;
-        (0..16)
+        (0..8)
             .flat_map(|s| {
-                let at = f64::from(s) * t / 16.0;
+                let at = f64::from(s) * t / 8.0;
                 let a = agree(&tones(y, k, first, count, at), k.phases as i32);
                 (0..=count - k.tones).map(move |i| (sum(&a[i..i + k.tones]), first + i as f64 * k.spacing, at)).collect::<Vec<_>>()
             })
@@ -157,7 +157,7 @@ fn find(x: &[C32], k: &Kind) -> Option<Found> {
     // A finer place and tuning.
     let (mut sigma, mut first, mut at) = best;
     for (df, dt) in (-2..=2).flat_map(|f| (-2..=2).map(move |t| (f64::from(f), f64::from(t)))) {
-        let (f, a) = (best.1 + df * k.spacing / 32.0, (best.2 + dt * t / 48.0).max(0.0));
+        let (f, a) = (best.1 + df * k.spacing / 32.0, (best.2 + dt * t / 32.0).max(0.0));
         let s = sum(&agree(&tones(y, k, f, k.tones, a), k.phases as i32));
         if s > sigma {
             (sigma, first, at) = (s, f, a);

@@ -278,11 +278,23 @@ pub struct Bank {
 
 impl Bank {
     pub fn new(x: &[C32], baud: f64, len: usize) -> Self {
-        let y = resample(x, FS, 2.0 * baud, baud * 0.6, baud * 0.2);
+        Self::over(resample(x, FS, 2.0 * baud, baud * 0.6, baud * 0.2), baud, len)
+    }
+
+    fn over(y: Vec<C32>, baud: f64, len: usize) -> Self {
         let mut energy = vec![0.0; y.len() + 1];
         y.iter().enumerate().for_each(|(i, v)| energy[i + 1] = energy[i] + f64::from(v.norm_sqr()));
         let n = spec::fast_len(y.len() + 2 * len);
         Self { y, baud, energy, n }
+    }
+
+    /// The strongest part of about 8 s, for a quick search. It starts at a multiple of
+    /// `period`, which is the second value.
+    pub fn strongest(&self, period: usize, len: usize) -> (Self, usize) {
+        let part = (16.0 * self.baud) as usize;
+        let power = |a: usize| self.energy[a + part] - self.energy[a];
+        let at = (0..(self.y.len() + 1).saturating_sub(part)).step_by(period).max_by(|a, b| power(*a).total_cmp(&power(*b))).unwrap_or(0);
+        (Self::over(self.y[at..(at + part).min(self.y.len())].to_vec(), self.baud, len), at)
     }
 
     /// The spectra of the sequences.
@@ -380,7 +392,7 @@ pub fn follow(sure: (i64, i64), start: f64, frame: f64, chance: f32, hit: impl F
                 (s, n) = (s + h, n + 1);
             }
         }
-        (n * 2 >= group).then(|| s / n as f32)
+        (n * 2 >= group).then_some(s / n as f32)
     };
     let mid = (sure.0 + sure.1) / 2;
     let mut good = vec![];

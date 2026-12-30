@@ -5,8 +5,7 @@ Date: 2026-12-30. SNR is in 3 kHz. The tests use the CPU only.
 ## Name rate
 
 Each value is the number of right names in 10 runs of 10 s. Slow modes get the
-time that one message needs. Only STANAG 4415 got wrong names: 3 of its 80 runs
-gave MIL-STD-188-110 serial, which is the same family.
+time that one message needs. No run gave a wrong name.
 
 AWGN:
 
@@ -27,8 +26,9 @@ Fading (ITU-R F.1487, mid-latitude, moderate):
 | Mode | -5 dB | 0 dB | 5 dB | 10 dB |
 |---|---|---|---|---|
 | FT8, 2G ALE, STANAG 4285, STANAG 4529 | 10 | 10 | 10 | 10 |
-| MIL-STD-188-110 serial, STANAG 4539 | 10 | 10 | 10 | 10 |
-| STANAG 4415 | 7 | 6 | 8 | 10 |
+| STANAG 4539 | 10 | 10 | 10 | 10 |
+| MIL-STD-188-110 serial | 9 | 10 | 10 | 10 |
+| STANAG 4415 | 7 | 8 | 9 | 10 |
 | CIS-12 | 0 | 0 | 10 | 10 |
 | MIL-STD-188-110 16-tone | 0 | 0 | 0 | 4 |
 | MIL-STD-188-110 39-tone | 0 | 0 | 0 | 3 |
@@ -42,7 +42,8 @@ Fading (ITU-R F.1487, mid-latitude, moderate):
 
 CW, RTTY, WEFAX and the parallel modes do not reach the -5 dB target. SITOR-B and
 DSC reach it only without fading. A parallel mode divides its power between its tones,
-so each tone is weak.
+so each tone is weak. The values of the military
+modes, CW and WEFAX are new. The other modes did not change after their last curves.
 
 The tests for PSK31, RTTY, SITOR-B and the two STANAG modes changed after these curves.
 New runs gave the same values for PSK31, RTTY and SITOR-B in AWGN, and for PSK31 and
@@ -52,12 +53,12 @@ before the change.
 ## Real clips
 
 The score uses the audio clips of the Signal Identification Wiki that were on
-the computer: about 620, 30 s maximum of each. 59 clips are "proved":
+the computer: 698, 30 s maximum of each. 59 clips are "proved":
 
 - The names agree with the wiki names for almost all of these clips.
 - One selective call of ITU-R M.493-4 shows as DSC, which uses related symbols.
-- Five clips of the Israeli Navy hybrid modem show as MIL-STD-188-110 serial. That
-  modem is a changed form of it.
+- Five clips of the Israeli Navy hybrid modem show as MIL-STD-188-110 serial (3),
+  16-tone (1) and STANAG 4415 (1). That modem is a changed form of this family.
 - One clip of STANAG 4481 PSK shows as STANAG 4285. The sync sequence is the same.
 - Three clips (4605 kHz, 13.045 MHz unidentified, 6.363 MHz HFXL) agree with CIS-12 or
   STANAG 4539, but their file names do not confirm it.

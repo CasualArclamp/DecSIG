@@ -186,6 +186,8 @@ fn find(bank: &Bank, data: usize, probe: usize) -> Option<Lock> {
     // The probes repeat their scrambler numbers after this many frames.
     let kinds = (1..).find(|k| (k * frame).is_multiple_of(TURN)).unwrap();
     let seqs: Vec<Vec<C32>> = (0..kinds).map(|j| (0..probe).map(|i| psk(scr[(j * frame + data + i) % TURN].into(), 8)).collect()).collect();
+    let (quick, skip) = bank.strongest(2 * kinds * frame, 32);
+    let some = quick.sequences(&seqs);
     let seqs = bank.sequences(&seqs);
     let chance = 1.0 / probe as f32;
     let period = 2 * kinds * frame;
@@ -193,7 +195,7 @@ fn find(bank: &Bank, data: usize, probe: usize) -> Option<Lock> {
     // About 2.5 s.
     let part = 6000 / frame;
     let one = |hz: f64| {
-        let c = bank.at(&seqs, hz);
+        let c = quick.at(&some, hz);
         let end = c[0].len();
         let mut best = (0.0f32, 0.0f32, 0usize, 0i64);
         for phase in 0..period {
@@ -222,6 +224,7 @@ fn find(bank: &Bank, data: usize, probe: usize) -> Option<Lock> {
     if sigma < 7.0 {
         return None;
     }
+    let first = first + (skip / (2 * frame)) as i64;
     let c = bank.at(&seqs, hz);
     let mean = |phase: usize| {
         let h = (first as usize..first as usize + part).filter_map(|j| c[j % kinds].get(place(phase, j)));
@@ -378,7 +381,7 @@ pub fn test(x: &[C32]) -> Option<Found> {
     }
     Some(Found {
         mode: "mil-188-110",
-        proved: lock.sigma > 20.0 && lock.level * probe as f32 > 1.6,
+        proved: lock.sigma > 25.0 && lock.level * probe as f32 > 1.6,
         // Without the message in the probes, a STANAG 4415 signal can look the same.
         quality: lock.level.sqrt().min(1.0) * if found.is_some() { 1.0 } else { 0.7 },
         why: format!("{frames} known probes of {probe} symbols, {:.0} sigma over the noise", lock.sigma),
@@ -400,13 +403,15 @@ pub fn test_4415(x: &[C32]) -> Option<Found> {
     let scr = scramble();
     let seqs: Vec<Vec<C32>> =
         (0..5 * 8).map(|j| (0..32).map(|i| psk((scr[j / 8 * 32 + i] + if chip(j % 8, i) { 4 } else { 0 }).into(), 8)).collect()).collect();
-    let seqs = bank.sequences(&seqs);
+    let (quick, skip) = bank.strongest(2 * TURN, 32);
     let usual: Vec<_> = (0..5).flat_map(|s| (0..4).map(move |w| s * 8 + w)).map(|i| seqs[i].clone()).collect();
+    let usual = quick.sequences(&usual);
+    let seqs = bank.sequences(&seqs);
     let part = 200;
     // The largest of four noise values has a mean of 25/12 and a variance of 205/144.
     let (mean, dev) = (25.0 / 12.0 / 32.0, (205.0f32 / 144.0).sqrt() / 32.0);
     let one = |hz: f64| {
-        let c = bank.at(&usual, hz);
+        let c = quick.at(&usual, hz);
         let end = c[0].len();
         // The power of the best sequence at each place, for each of the 5 scrambler parts.
         let top: Vec<Vec<f32>> =
@@ -434,6 +439,7 @@ pub fn test_4415(x: &[C32]) -> Option<Found> {
     if sigma < 8.0 {
         return None;
     }
+    let first = first + (skip / 64) as i64;
     let c = bank.at(&seqs, hz);
     let part_mean = |phase: usize| {
         let h = (first as usize..first as usize + part)
@@ -511,7 +517,7 @@ pub fn test_4415(x: &[C32]) -> Option<Found> {
     }
     Some(Found {
         mode: "stanag-4415",
-        proved: sigma > 14.0 && (found.is_some() || level > 0.6),
+        proved: sigma > 25.0 && (found.is_some() || level > 0.6),
         quality: level.sqrt().min(1.0),
         why: format!("{frames} known sequences of 32 chips, {sigma:.0} sigma over the noise"),
         offset_hz: hz + f64::from(fine.arg()) / std::f64::consts::TAU * BAUD / 32.0,

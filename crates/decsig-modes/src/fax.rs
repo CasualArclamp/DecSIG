@@ -65,6 +65,12 @@ pub fn test(x: &[C32]) -> Option<Found> {
         }
     }
     let (q, lpm) = best;
+    // A radar repeats many times in one line. A picture does not.
+    let t = 60.0 / lpm * rate;
+    let inside = a[(0.12 * t) as usize..(0.88 * t) as usize].iter().copied().fold(0.0, f32::max);
+    if inside > 0.9 * peak(60.0 / lpm) {
+        return None;
+    }
     // A frequency-modulated signal has a constant level. Phase modulation does not.
     let e: Vec<f32> = y.iter().step_by(7).map(|v| v.norm()).collect();
     let mut near: Vec<f32> = e

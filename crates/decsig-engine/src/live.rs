@@ -504,7 +504,7 @@ mod tests {
         let y = chan::pass(&x, &chan::model("awgn").unwrap(), 20.0, 0.0, Rng::new(3).next_u64());
         let path = std::env::temp_dir().join(format!("decsig-live-{}.wav", std::process::id()));
         write_audio(&path, &y, FS as u32, 1500.0).unwrap();
-        let live = Live::start(Source::File { path: path.clone(), kind: Kind::Audio, again: false }, 6.0);
+        let live = Live::start(Source::File { path: path.clone(), kind: Kind::Audio, again: false }, 3.0);
         let (mut got, clock, mut last) = (String::new(), Instant::now(), Instant::now());
         while clock.elapsed().as_secs() < 60 {
             std::thread::sleep(Duration::from_millis(100));
