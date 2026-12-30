@@ -10,6 +10,7 @@ rust-version.workspace = true
 num-complex.workspace = true
 rustfft.workspace = true
 decsig-dsp.workspace = true
+decdrm-core.workspace = true
 
 [lints]
 workspace = true

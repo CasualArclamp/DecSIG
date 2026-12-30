@@ -3,14 +3,19 @@
 //! decodes. A test takes one channel at 12 kHz with the signal near 0 Hz.
 
 pub mod ale;
+pub mod ale3g;
+pub mod burst;
+pub mod cis;
 pub mod codes;
 pub mod cw;
+pub mod drm;
 pub mod dsc;
 pub mod fax;
 pub mod fec;
 pub mod fsk;
 pub mod ft8;
 pub mod hfdl;
+pub mod link11;
 pub mod m110a;
 pub mod parallel;
 pub mod psk31;
@@ -18,9 +23,11 @@ pub mod rls;
 pub mod rtty;
 pub mod s4285;
 pub mod s4539;
+pub mod sequences;
 pub mod serial;
 pub mod sitor;
 pub mod tables;
+pub mod twotone;
 
 use decsig_dsp::{C32, Rng};
 
@@ -110,6 +117,12 @@ pub fn all() -> &'static [Mode] {
         Mode { id: "cis-12", width: 3300.0, seconds: 4.0, generate: parallel::generate_cis12, test: parallel::test_cis12 },
         Mode { id: "mil-188-110-16", width: 3300.0, seconds: 4.0, generate: parallel::generate_16, test: parallel::test_16 },
         Mode { id: "mil-188-110-39", width: 3300.0, seconds: 5.0, generate: parallel::generate_39, test: parallel::test_39 },
+        Mode { id: "ale-3g", width: 2750.0, seconds: 2.0, generate: ale3g::generate, test: ale3g::test },
+        Mode { id: "link-11-slew", width: 2750.0, seconds: 1.0, generate: link11::generate_slew, test: link11::test_slew },
+        Mode { id: "link-11-clew", width: 2750.0, seconds: 3.0, generate: link11::generate_clew, test: link11::test_clew },
+        Mode { id: "cis-1200", width: 1600.0, seconds: 3.0, generate: cis::generate_1200, test: cis::test_1200 },
+        Mode { id: "cis-3000", width: 3600.0, seconds: 1.5, generate: cis::generate_3000, test: cis::test_3000 },
+        Mode { id: "drm", width: 10_000.0, seconds: 3.0, generate: drm::generate, test: drm::test },
         Mode { id: "wefax", width: 1200.0, seconds: 8.0, generate: fax::generate, test: fax::test },
     ];
     M

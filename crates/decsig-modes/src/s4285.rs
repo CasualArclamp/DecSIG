@@ -268,10 +268,13 @@ fn find(x: &[C32], baud: f64, mode: &'static str) -> Option<Found> {
     let a = run(None);
     let data: Vec<C32> = a.iter().filter(|v| v.2).map(|v| v.1 / v.1.norm().max(1e-9)).collect();
     let mean = |m: i32| (data.iter().map(|v| v.powi(m)).sum::<C32>() / data.len() as f32).norm();
-    let (m2, m4) = (mean(2), mean(4));
-    let bits = if m2 > 0.35 {
+    let (m2, m4, m8) = (mean(2), mean(4), mean(8));
+    // A weak signal lowers all three values, and the high powers most. So the values are
+    // compared with each other: the true set has the largest one.
+    let least = (4.0 / (data.len() as f32).sqrt()).max(0.02);
+    let bits = if m2 > least && m2 > m4 {
         1
-    } else if m4 > 0.2 {
+    } else if m4 > least && m4 > m8 {
         2
     } else {
         3

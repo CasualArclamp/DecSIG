@@ -371,8 +371,91 @@ pub fn strings(b: &[u8]) -> Vec<Hit> {
             keep.push(h);
         }
     }
+    keep.iter_mut().for_each(|h| settle(b, &changes, h));
     keep.sort_by_key(|h| h.at);
     keep
+}
+
+/// Words of test loops and message headers. Their letters are rare in usual text, so
+/// the shares of the letters alone can select a wrong code.
+const MARKS: [&str; 20] = [
+    "RYRYRY",
+    "YRYRYR",
+    "SGSGSG",
+    "TEST",
+    "QUICK",
+    "BROWN",
+    "NNNN",
+    "ZCZC",
+    "VVV",
+    " DE ",
+    "INT ZBZ",
+    "0123456789",
+    "0987654321",
+    "CQ CQ",
+    " THE ",
+    " AND ",
+    " OF ",
+    "MSG",
+    "GMT",
+    "UTC",
+];
+
+/// The evidence of the marks in a text, bits. A long pattern counts one time for each place.
+fn marks(t: &str) -> f64 {
+    // The numbers of a test loop can have spaces between them.
+    let close: String = t.chars().filter(|c| *c != ' ').collect();
+    let count = |w: &&str| {
+        let n = t.matches(*w).count();
+        if w.starts_with('0') { n.max(close.matches(*w).count()) } else { n }
+    };
+    MARKS.iter().map(|w| count(w) as f64 * 3.0 * w.trim().len() as f64).sum()
+}
+
+/// The weight of all characters in a range, with the text.
+fn total(b: &[u8], f: Format, from: usize, end: usize) -> f64 {
+    let (mut s, mut last, mut sum, mut gap) = (Shift::default(), None, 0.0, false);
+    let mut at = from;
+    while at + f.length <= end.min(b.len()) {
+        if f.idle(b, at) {
+            sum += if gap { 0.0 } else { GAP };
+            gap = true;
+            at += 1;
+            continue;
+        }
+        let v = f.value(b, at);
+        sum += weight(&f, v, last, &mut s).0;
+        (last, gap) = (v, false);
+        at += f.length;
+    }
+    sum
+}
+
+/// The 5-bit codes have the same characters on the air, so only the text can select one.
+/// ITA1 is almost not in use now: it needs more evidence than the others.
+fn settle(b: &[u8], changes: &[u8], h: &mut Hit) {
+    const FIVE: [Code; 3] = [Code::Ita2, Code::Mtk2, Code::Ita1];
+    if !FIVE.contains(&h.format.code) {
+        h.evidence += marks(&h.text);
+        return;
+    }
+    let old = h.format;
+    let b = if old.differential { changes } else { b };
+    let mut best = (f64::MIN, h.clone());
+    for f in FIVE.into_iter().flat_map(formats).filter(|f| f.length == old.length && f.framed == old.framed) {
+        let f = Format { differential: old.differential, ..f };
+        // The polarity of a framed code is known from its start bit.
+        if f.framed && f.inverted != old.inverted {
+            continue;
+        }
+        let text = read(&b[..(h.at + h.bits).min(b.len())], Format { differential: false, ..f }, h.at);
+        let evidence = total(b, Format { differential: false, ..f }, h.at, h.at + h.bits) + marks(&text);
+        let rank = if f.code == Code::Ita1 { 0.85 * evidence - 5.0 } else { evidence };
+        if rank > best.0 {
+            best = (rank, Hit { format: f, text, evidence, ..*h });
+        }
+    }
+    *h = best.1;
 }
 
 /// The text of a signal with the format that the strings show.
@@ -387,9 +470,16 @@ pub struct Auto {
 
 /// Find the correct format and read all bits with it. `None` = no readable text.
 pub fn auto(b: &[u8]) -> Option<Auto> {
+    auto_after(b, None)
+}
+
+/// The same, for a signal that gets longer: the format before stays until a different
+/// one is much better.
+pub fn auto_after(b: &[u8], old: Option<Format>) -> Option<Auto> {
     let hits = strings(b);
     let sum = |f: Format| hits.iter().filter(|h| h.format == f).map(|h| h.evidence).sum::<f64>();
     let format = hits.iter().map(|h| h.format).max_by(|a, b| sum(*a).total_cmp(&sum(*b)))?;
+    let format = old.filter(|o| sum(*o) > 0.4 * sum(format)).unwrap_or(format);
     let mine: Vec<&Hit> = hits.iter().filter(|h| h.format == format).collect();
     // Start and stop bits keep the place after a gap, so all bits up to the next string
     // are read. Without them, only the strings are sure.
@@ -588,6 +678,26 @@ mod tests {
         let (g, at) = fit(&b, Code::Ita2);
         assert_eq!((g, at), (f, 3));
         assert!(read(&b, g, at).starts_with("GALE WARNING"));
+    }
+
+    /// The bits of a real STANAG 4285 test loop: RY, SG and rows of numbers.
+    #[test]
+    fn a_test_loop_is_ita2() {
+        let text = "VZCZCABC001\r\nALL DE FUE   ALL DE FUE    ALL DE FUE\r\n\n\nTESTING   TESTING    TESTING\r\n\n\nRYRYRYRYRYRYRYRYRYRYRYRYRYRYRYRY\r\nSGSGSGSGSGSGSGSGSGSGSGSGSGSGSGSG\r\n\n\n0 9 8 7 6 5 4 3 2 1\r\n0 1 2 3 4 5 6 7 8 9\r\n\nINT ZBZ INT ZBZ INT ZBZ\r\n\n NNNN\r\n\n";
+        let mut b = vec![];
+        let mut old = None;
+        for turn in 0..6 {
+            for c in crate::rtty::encode(text) {
+                b.push(0);
+                b.extend((0..5).map(|i| c >> i & 1));
+                b.extend([1, 1]);
+            }
+            // The window sees a different part each time.
+            let a = auto_after(&b[turn * 137..], old).expect("text");
+            assert_eq!(a.format.code, Code::Ita2, "turn {turn}: {}", a.text);
+            assert!(a.text.contains("RYRYRYRY") && a.text.contains("ALL DE FUE"), "{}", a.text);
+            old = Some(a.format);
+        }
     }
 
     #[test]

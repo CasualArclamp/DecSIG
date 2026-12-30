@@ -1,0 +1,8 @@
+name = "CIS-1200 (T-230-1A)"
+group = "Military and diplomatic"
+modulation = "PSK"
+width_hz = 1500
+baud = [1200.0]
+users = "Russian military"
+description = "Encrypted BPSK modem, also known as Makhovik."
+wiki = "https://www.sigidwiki.com/wiki/CIS-1200_T-230-1A_'Mahovik'"

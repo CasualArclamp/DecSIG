@@ -695,6 +695,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "759826d540d3707afbe81a6bf65c19d99a57c83859d0b79679db04f0513c2a92"
 
 [[package]]
+name = "decdrm-core"
+version = "0.8.0"
+source = "git+https://github.com/CasualArclamp/DecDRM?tag=v0.8.0#d87d9370ffe45d4e51fa2bb588d48da6bb6d1f33"
+dependencies = [
+ "num-complex",
+ "rustfft",
+ "thiserror 2.0.27",
+ "tracing",
+]
+
+[[package]]
 name = "decdrm-kiwi"
 version = "0.8.0"
 source = "git+https://github.com/CasualArclamp/DecDRM?rev=ccb387a8ae01423035336b7be11c68bdbb5023f5#ccb387a8ae01423035336b7be11c68bdbb5023f5"
@@ -750,6 +761,7 @@ dependencies = [
 name = "decsig-modes"
 version = "0.0.1"
 dependencies = [
+ "decdrm-core",
  "decsig-dsp",
  "num-complex",
  "rustfft",

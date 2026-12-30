@@ -4,7 +4,7 @@
 //! All times are seconds since the start of the source.
 
 use crate::card::{Card, Feed};
-use crate::identify::{AUDIO_CENTRES, Report, State, identify, try_mode};
+use crate::identify::{AUDIO_CENTRES, BROADCAST, CHANNEL, Report, State, identify, is_wide, try_mode};
 use crate::measure::{band, measure};
 use decdrm_kiwi::{KiwiAddress, KiwiConfig, KiwiState, KiwiStream};
 use decsig_dsp::file::{Kind, read};
@@ -364,6 +364,7 @@ fn analyse(s: &Shared) {
     let mut sent = Sent::default();
     // The mode that is proved, and its centre in the source.
     let mut lock: Option<(String, f64)> = None;
+    let mut wide = false;
     let mut age = 0;
     while !s.stop.load(Ordering::Relaxed) {
         let (tune, new) = *s.tune.lock().unwrap();
@@ -408,7 +409,7 @@ fn analyse(s: &Shared) {
                 band(&spec::psd(&x, n), bin).map_or(0.0, |(a, b, _)| ((a + b) as f64 / 2.0 - (n / 2) as f64) * bin)
             }
         };
-        let width = if tune.auto { 8000.0 } else { tune.width.min(10_000.0) };
+        let width = if tune.auto { if wide { BROADCAST } else { CHANNEL } } else { tune.width.min(10_000.0) };
         let y = channel(&x, rate, centre, width);
         let hints: Vec<f64> = if iq { vec![0.0] } else { AUDIO_CENTRES.iter().map(|a| a - centre).chain([0.0]).collect() };
         // With a proved mode, only its own test runs; each sixth look tests all modes again.
@@ -425,6 +426,9 @@ fn analyse(s: &Shared) {
         });
         age += 1;
         let mut r = quick.unwrap_or_else(|| identify(&y, &hints));
+        // DRM keeps the wide channel. Each other wide signal gets one look with it.
+        let drm = r.found.as_ref().is_some_and(|f| f.mode == "drm");
+        wide = tune.auto && (drm || !wide && is_wide(&r));
         s.view.lock().unwrap().looked = now;
         if s.tune.lock().unwrap().1 != turn {
             continue;

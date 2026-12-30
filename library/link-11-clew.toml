@@ -1,0 +1,8 @@
+name = "Link-11 CLEW"
+group = "Military and diplomatic"
+modulation = "PSK"
+width_hz = 2420
+baud = [75.0, 45.45]
+users = "NATO navies"
+description = "Conventional waveform of the tactical data link: 15 data tones and a strong pilot tone."
+wiki = "https://www.sigidwiki.com/wiki/Link-11"

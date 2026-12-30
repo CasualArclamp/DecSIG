@@ -31,6 +31,7 @@ macro_rules! files {
 const FILES: &[(&str, &str)] = files!(
     "cw" "rtty" "psk31" "ft8" "sitor-b" "dsc" "ale-2g" "hfdl" "stanag-4285" "wefax"
     "mil-188-110" "stanag-4415" "stanag-4529" "stanag-4539" "sitor-a" "cis-50-50" "f06" "cis-12" "mil-188-110-16" "mil-188-110-39" "jt65"
+    "ale-3g" "link-11-slew" "link-11-clew" "cis-1200" "cis-3000" "drm"
 );
 
 pub fn library() -> &'static [Entry] {

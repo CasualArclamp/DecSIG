@@ -8,7 +8,9 @@ shows its symbols at 60 Hz and decodes it.
 
 Modes: CW, RTTY, PSK31, FT8, SITOR-B, DSC, 2G ALE, HFDL, STANAG 4285,
 STANAG 4415, STANAG 4529, STANAG 4539, MIL-STD-188-110 (serial, 16-tone and
-39-tone), CIS-12 and WEFAX.
+39-tone), CIS-12, CIS-1200, CIS-3000, 3G ALE, Link-11 (CLEW and SLEW), DRM and
+WEFAX. DecSIG also gives the baud, the shift and the bits of an unknown two-tone FSK
+signal.
 
 ## Use
 
@@ -41,4 +43,6 @@ GPL-3.0-or-later. See [LICENSE](LICENSE). The HFDL sequences follow
 [dumphfdl](https://github.com/szpajder/dumphfdl) (GPL-3.0-or-later). The FT8
 tables and message format follow [ft8_lib](https://github.com/kgoba/ft8_lib)
 (MIT). The military modem modes follow MIL-STD-188-110C and are checked
-against [gr-digitalhf](https://github.com/ohleck/gr-digitalhf) (GPL-3.0-or-later).
+against [gr-digitalhf](https://github.com/ohleck/gr-digitalhf) (GPL-3.0-or-later). 3G ALE follows MIL-STD-188-141B. The DRM receiver is the core of
+[DecDRM](https://github.com/CasualArclamp/DecDRM) (GPL-2.0-or-later). The Link-11 SLEW
+sequence is from the [i56578-swl blog](https://i56578-swl.blogspot.com/).

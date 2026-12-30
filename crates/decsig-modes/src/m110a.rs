@@ -96,7 +96,7 @@ impl Kind {
 }
 
 /// The scrambler numbers of the data.
-fn scramble() -> [u8; TURN] {
+pub fn scramble() -> [u8; TURN] {
     let mut s = 0xBADu16;
     std::array::from_fn(|_| {
         for _ in 0..8 {
@@ -107,7 +107,7 @@ fn scramble() -> [u8; TURN] {
     })
 }
 
-const PREAMBLE: [u8; 32] = [7, 4, 3, 0, 5, 1, 5, 0, 2, 2, 1, 1, 5, 7, 4, 3, 5, 0, 2, 6, 2, 1, 6, 2, 0, 0, 5, 0, 5, 2, 6, 6];
+pub const START: [u8; 32] = [7, 4, 3, 0, 5, 1, 5, 0, 2, 2, 1, 1, 5, 7, 4, 3, 5, 0, 2, 6, 2, 1, 6, 2, 0, 0, 5, 0, 5, 2, 6, 6];
 
 /// Bits to send: text in asynchronous 8-bit characters, then the code and the
 /// interleaver. `frames` whole blocks.
@@ -143,7 +143,7 @@ fn make(k: &Kind, r: &mut Rng, secs: f64) -> Vec<C32> {
     for count in (0..segments).rev() {
         let c = [count >> 4 & 3 | 4, count >> 2 & 3 | 4, count & 3 | 4];
         for v in [0, 1, 3, 0, 1, 3, 1, 2, 0, k.d.0, k.d.1, c[0], c[1], c[2], 0] {
-            s.extend((0..32).map(|i| psk((PREAMBLE[i] + t(chip(v, i))).into(), 8)));
+            s.extend((0..32).map(|i| psk((START[i] + t(chip(v, i))).into(), 8)));
         }
     }
     let head = s.len();

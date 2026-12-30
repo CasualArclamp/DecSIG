@@ -4,7 +4,7 @@
 use decsig_dsp::chan::{model, models, pass};
 use decsig_dsp::file::{Kind, Recording, read, write_audio};
 use decsig_dsp::{C32, FS, Rng, channel, spec};
-use decsig_engine::identify::{AUDIO_CENTRES, identify, name};
+use decsig_engine::identify::{AUDIO_CENTRES, BROADCAST, identify, is_wide, name};
 use decsig_engine::{Report, State, measure};
 use decsig_modes::codes::{self, Code};
 use decsig_modes::{Found, Out, all, mode};
@@ -58,7 +58,16 @@ fn select(r: &Recording, centre: Option<f64>, width: Option<f64>) -> (Vec<C32>, 
 fn run(r: &Recording, centre: Option<f64>, width: Option<f64>) -> (Report, f64) {
     let (x, c) = select(r, centre, width);
     let hints: Vec<f64> = if r.iq { vec![] } else { AUDIO_CENTRES.iter().map(|a| a - c).collect() };
-    (identify(&x, &hints), c)
+    let first = identify(&x, &hints);
+    if width.is_none() && is_wide(&first) {
+        // A broadcast signal needs its full channel.
+        let (x, c) = select(r, centre, Some(BROADCAST));
+        let again = identify(&x, &hints);
+        if again.found.as_ref().is_some_and(|f| f.mode == "drm") {
+            return (again, c);
+        }
+    }
+    (first, c)
 }
 
 fn cut(r: &mut Recording, start: f64, seconds: f64) {

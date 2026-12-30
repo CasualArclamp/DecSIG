@@ -1,0 +1,9 @@
+name = "CIS-3000"
+group = "Military and diplomatic"
+modulation = "PSK"
+width_hz = 3400
+baud = [3000.0]
+frame_ms = 85.33
+users = "Russian military"
+description = "Short 8PSK bursts, often before CIS-128 or CIS MFSK-68 traffic."
+wiki = "https://www.sigidwiki.com/wiki/CIS-3000"

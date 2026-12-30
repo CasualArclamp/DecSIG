@@ -1,0 +1,8 @@
+name = "Link-11 SLEW"
+group = "Military and diplomatic"
+modulation = "PSK"
+width_hz = 2750
+baud = [2400.0]
+users = "NATO navies"
+description = "Single-tone waveform of the tactical data link, with a short burst for each station."
+wiki = "https://www.sigidwiki.com/wiki/Link-11"

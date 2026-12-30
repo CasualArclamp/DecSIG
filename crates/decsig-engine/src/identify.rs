@@ -120,6 +120,8 @@ pub fn identify(x: &[C32], hints: &[f64]) -> Report {
                 let job = s.spawn(move || {
                     // Only the wide modes need more than one centre: the others search for it.
                     let n = match m.width {
+                        // DRM fills the channel.
+                        w if w > 6000.0 => 1,
                         // The parallel modes search the full channel.
                         w if w > 3000.0 => centres.len().min(2),
                         w if w > 1000.0 => centres.len(),
@@ -168,8 +170,21 @@ pub fn identify(x: &[C32], hints: &[f64]) -> Report {
         .collect();
     candidates.sort_by(|a, b| b.0.score.total_cmp(&a.0.score));
     let state = candidates.first().map_or(State::Unknown, |c| c.0.state);
-    let found = candidates.first_mut().and_then(|c| c.1.take());
+    let mut found = candidates.first_mut().and_then(|c| c.1.take());
+    // A signal without a name can still give its bits.
+    if state == State::Unknown {
+        found = decsig_modes::twotone::read(x, measured.centre_hz, measured.width_hz);
+    }
     Report { state, candidates: candidates.into_iter().map(|c| c.0).collect(), measured, found }
+}
+
+/// The usual width of a channel, and the width for a broadcast signal, Hz.
+pub const CHANNEL: f64 = 8000.0;
+pub const BROADCAST: f64 = 10_800.0;
+
+/// The signal goes to the edges of the usual channel.
+pub fn is_wide(r: &Report) -> bool {
+    r.found.as_ref().map_or(r.measured.width_hz > 6500.0, |f| f.mode == "drm")
 }
 
 /// Usual audio centres of the wide modes in USB sound, Hz.

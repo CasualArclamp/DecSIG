@@ -83,11 +83,12 @@ pub fn sample(d: &[f32], first: f64, baud: f64) -> Vec<f32> {
 /// Points of the eye picture from a tone level.
 pub fn eye(d: &[f32], first: f64, baud: f64) -> Vec<Point> {
     let sps = FS / baud;
-    let step = (sps / 12.0).max(1.0);
+    let step = (sps / 16.0).max(1.0);
     (0..)
         .map(|i| i as f64 * step)
-        .take_while(|&n| (n as usize) < d.len())
-        .map(|n| Point { t: n / FS, v: C32::new(d[n as usize], ((n - first) / sps + 0.5).rem_euclid(2.0) as f32) })
+        .take_while(|&n| n as usize + 1 < d.len())
+        .map(|n| (n, d[n as usize] + (d[n as usize + 1] - d[n as usize]) * n.fract() as f32))
+        .map(|(n, v)| Point { t: n / FS, v: C32::new(v, ((n - first) / sps + 0.5).rem_euclid(2.0) as f32) })
         .collect()
 }
 

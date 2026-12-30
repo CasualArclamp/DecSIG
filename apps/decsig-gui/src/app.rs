@@ -146,14 +146,23 @@ impl Reader {
         let (ask, questions) = mpsc::sync_channel::<Question>(1);
         let (tell, answer) = mpsc::channel();
         std::thread::spawn(move || {
+            // The format of the last answer, and the bits that it had.
+            let mut old: Option<(codes::Format, usize)> = None;
             for (turn, bits, show) in questions {
+                // Fewer bits: a new signal.
+                if old.is_some_and(|o| 2 * bits.len() < o.1) {
+                    old = None;
+                }
                 let (note, text) = match show {
                     Show::Code(c) => {
                         let (f, at) = codes::fit(&bits, c);
                         (f.label(), codes::read(&bits, f, at))
                     }
-                    Show::Decoder | Show::Auto => match codes::auto(&bits) {
-                        Some(a) => (format!("Auto: {}, from bit {}", a.format.label(), a.at), a.text),
+                    Show::Decoder | Show::Auto => match codes::auto_after(&bits, old.map(|o| o.0)) {
+                        Some(a) => {
+                            old = Some((a.format, bits.len()));
+                            (format!("Auto: {}, from bit {}", a.format.label(), a.at), a.text)
+                        }
                         None => ("Auto: no format gives readable text".into(), String::new()),
                     },
                     Show::Strings => {
@@ -617,8 +626,17 @@ impl App {
                 for t in [-1.0f32, 0.0, 1.0] {
                     d.hline((top + room * (0.5 - t * 0.38)) as usize, AXIS);
                 }
-                for p in &self.dots {
-                    d.dot(p.v.im / 2.0 * w as f32, top + room * (0.5 - p.v.re * 0.38));
+                let place = |im: f32, re: f32| (im / 2.0 * w as f32, top + room * (0.5 - re * 0.38));
+                for (p, q) in self.dots.iter().zip(self.dots.iter().skip(1)) {
+                    // A step back is the end of the picture: the line continues at the left edge.
+                    let step = (q.v.im - p.v.im).rem_euclid(2.0);
+                    if step > 0.3 || q.t - p.t > 0.1 {
+                        continue;
+                    }
+                    d.line(place(p.v.im, p.v.re), place(p.v.im + step, q.v.re));
+                    if q.v.im < p.v.im {
+                        d.line(place(q.v.im - step, p.v.re), place(q.v.im, q.v.re));
+                    }
                 }
             }
             Some(View::Envelope) => {

@@ -172,7 +172,9 @@ pub fn test(x: &[C32]) -> Option<Found> {
         let ecc = v(2 * m.len() as i64).or(v(2 * m.len() as i64 + 5));
         let sum = m[1..].iter().fold(0, |a, b| a ^ b);
         let ok = bad == 0 && ecc == Some(sum);
-        if ok || (bad <= 3 && m.len() > 8) {
+        // An address has two digits in each symbol. Other symbols show a wrong start.
+        let digits = m[1] == 116 || m[1..].iter().skip(1).take(5).all(|c| *c < 100 || *c == 126);
+        if ok || (bad <= 3 && m.len() > 8 && digits) {
             calls += usize::from(ok);
             sign_used = sign;
             let end = (first + (at as f64 + 10.0 * 2.0 * m.len() as f64) * FS / BAUD) / FS;

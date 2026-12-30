@@ -1,0 +1,8 @@
+name = "3G ALE"
+group = "Military and diplomatic"
+modulation = "PSK"
+width_hz = 2750
+baud = [2400.0]
+users = "NATO and US forces"
+description = "Short 8PSK bursts that set up a link and carry data packets (MIL-STD-188-141B, STANAG 4538)."
+wiki = "https://www.sigidwiki.com/wiki/Automatic_Link_Establishment_(3G_ALE_ARCS)"

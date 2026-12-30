@@ -14,8 +14,11 @@ AWGN:
 | PSK31, FT8, SITOR-B, DSC, 2G ALE, HFDL | 10 | 10 | 10 | 10 |
 | STANAG 4285, STANAG 4529 | 10 | 10 | 10 | 10 |
 | MIL-STD-188-110 serial, STANAG 4539 | 10 | 10 | 10 | 10 |
+| 3G ALE, Link-11 SLEW, CIS-1200, CIS-3000 | 10 | 10 | 10 | 10 |
 | STANAG 4415 | 7 | 8 | 10 | 10 |
 | CIS-12 | 0 | 0 | 10 | 10 |
+| Link-11 CLEW | 0 | 0 | 0 | 10 |
+| DRM, 10 kHz | 0 | 0 | 0 | 10 |
 | MIL-STD-188-110 16-tone and 39-tone | 0 | 0 | 0 | 10 |
 | CW | 3 | 10 | 10 | 10 |
 | RTTY | 6 | 6 | 6 | 10 |
@@ -27,6 +30,9 @@ Fading (ITU-R F.1487, mid-latitude, moderate):
 |---|---|---|---|---|
 | FT8, 2G ALE, STANAG 4285, STANAG 4529 | 10 | 10 | 10 | 10 |
 | STANAG 4539 | 10 | 10 | 10 | 10 |
+| 3G ALE, Link-11 SLEW, CIS-1200, CIS-3000 | 10 | 10 | 10 | 10 |
+| Link-11 CLEW | 0 | 0 | 6 | 10 |
+| DRM, 10 kHz | 0 | 0 | 0 | 9 |
 | MIL-STD-188-110 serial | 9 | 10 | 10 | 10 |
 | STANAG 4415 | 7 | 8 | 9 | 10 |
 | CIS-12 | 0 | 0 | 10 | 10 |
@@ -40,7 +46,7 @@ Fading (ITU-R F.1487, mid-latitude, moderate):
 | RTTY | 0 | 0 | 4 | 6 |
 | WEFAX | 0 | 0 | 0 | 5 |
 
-CW, RTTY, WEFAX and the parallel modes do not reach the -5 dB target. SITOR-B and
+CW, RTTY, WEFAX, DRM and the parallel modes do not reach the -5 dB target. SITOR-B and
 DSC reach it only without fading. A parallel mode divides its power between its tones,
 so each tone is weak. The values of the military
 modes, CW and WEFAX are new.
@@ -53,18 +59,20 @@ before the change.
 ## Real clips
 
 The score uses the audio clips of the Signal Identification Wiki that were on
-the computer: 698, 30 s maximum of each. 59 clips are "proved":
+the computer: 852, 30 s maximum of each. 77 clips are "proved":
 
 - The names agree with the wiki names for almost all of these clips.
 - One selective call of ITU-R M.493-4 shows as DSC, which uses related symbols.
 - Five clips of the Israeli Navy hybrid modem show as MIL-STD-188-110 serial (3),
   16-tone (1) and STANAG 4415 (1). That modem is a changed form of this family.
 - One clip of STANAG 4481 PSK shows as STANAG 4285. The sync sequence is the same.
+- One clip (Nov 28) shows as Link-11 SLEW with 10 known start sequences. Its file name does
+  not confirm it.
 - Three clips (4605 kHz, 13.045 MHz unidentified, 6.363 MHz HFXL) agree with CIS-12 or
   STANAG 4539, but their file names do not confirm it.
 
 After the last changes, the score ran again only for the clips with a changed test.
-About 110 clips are "probable". This state is not reliable: some of these names are
+About 150 clips are "probable". This state is not reliable: some of these names are
 wrong.
 
 ## Military PSK modes
@@ -86,6 +94,37 @@ wrong.
   39-tone bits is not known, so these bits can be turned by a multiple of 90 degrees.
 - The limits of the parallel test come from these same clips. New clips are a better
   proof of them.
+
+## 3G ALE, Link-11, CIS-1200, CIS-3000 and DRM
+
+| Mode | Real clips | Output |
+|---|---|---|
+| 3G ALE BW0, BW1, BW3, BW4 | BW0, BW3 and BW4 clips agree | Messages or data after error correction |
+| 3G ALE BW2 | One clip shows as BW3 | Name only |
+| Link-11 SLEW | 4 clips agree (77 % to 100 % of a perfect match) | Raw bits |
+| Link-11 CLEW | 3 clips agree | 24-bit words after the parity test |
+| CIS-1200 | 3 clips agree | Raw bits |
+| CIS-3000 | 1 clip | Raw bits |
+| DRM | 2 clips agree (modes A and B) | Mode, bandwidth, service name, language |
+
+- No CRC of a real 3G ALE clip is correct yet. Only the start sequences and one BW4
+  answer agree with the standard. Generated signals give their full messages.
+- The known sequence of CIS-3000 comes from the one clip that tests it. This is not an
+  independent proof.
+- The known symbols of Link-11 SLEW are the scrambler of MIL-STD-188-110. The clips show
+  this. No public source that was found gives the error correction.
+- The traffic of CIS-1200 and CIS-3000 is encrypted. DecSIG does not decrypt.
+- DecSIG does not play DRM audio. [DecDRM](https://github.com/CasualArclamp/DecDRM) does.
+- Some Link-11 clips stay without a name.
+
+## Unknown FSK
+
+A two-tone signal without a name gives its baud, shift, repeat period and bits. The test
+uses generated signals of 50 to 600 Bd. 13 wiki clips have their speed in the file name:
+
+- 9 clips give this speed, with an error below 0.5 %.
+- Two clips (800 and 1000 Bd) give nothing.
+- Two clips show a wrong "probable" name (RTTY and 2G ALE).
 
 ## STANAG 4285
 
@@ -121,6 +160,10 @@ It selects the format with the most evidence for text, and shows its name.
 - It finds the format of text with gaps between the words and of differential text.
 - It finds nothing in 12 sets of 20,000 random bits or in 6 idle patterns.
 - On the real STANAG 4529 clip with no code, it finds ASCII, 8 bit, start + stop.
+
+Test loops have RY, SG and rows of numbers, which are rare in usual text. A list of such
+words helps to select the code. On a live STANAG 4285 signal of the French Navy, Auto now
+stays on ITA2 and reads the full loop ("ALL DE FUE"). ITA1 won before this change.
 
 The statistics are for English and Russian text. MTK-2 text with only one shift
 to Cyrillic can show as ITA2 in Latin letters. Auto does not decrypt.

@@ -1,0 +1,7 @@
+name = "DRM"
+group = "Broadcast"
+modulation = "OFDM"
+width_hz = 10000
+users = "Broadcast stations"
+description = "Digital Radio Mondiale: digital broadcast radio in a normal AM channel."
+wiki = "https://www.sigidwiki.com/wiki/Digital_Radio_Mondiale_(DRM)"

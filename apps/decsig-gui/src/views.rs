@@ -169,12 +169,23 @@ impl Dots {
         Self { image: ColorImage::filled([w, h], WELL), w, h, sum: vec![0.0; w * h] }
     }
     pub fn dot(&mut self, x: f32, y: f32) {
+        self.add(x, y, 1.2);
+    }
+    /// A thin line. Places with many lines become bright.
+    pub fn line(&mut self, (x0, y0): (f32, f32), (x1, y1): (f32, f32)) {
+        let n = (x1 - x0).abs().max((y1 - y0).abs()).ceil().max(1.0);
+        for k in 0..n as usize {
+            let u = k as f32 / n;
+            self.add(x0 + (x1 - x0) * u, y0 + (y1 - y0) * u, 0.3);
+        }
+    }
+    fn add(&mut self, x: f32, y: f32, level: f32) {
         let (x0, y0) = ((x - 0.5).floor(), (y - 0.5).floor());
         let (u, v) = (x - 0.5 - x0, y - 0.5 - y0);
         for (dx, dy, a) in [(0, 0, (1.0 - u) * (1.0 - v)), (1, 0, u * (1.0 - v)), (0, 1, (1.0 - u) * v), (1, 1, u * v)] {
             let (px, py) = (x0 as i64 + dx, y0 as i64 + dy);
             if (0..self.w as i64).contains(&px) && (0..self.h as i64).contains(&py) {
-                self.sum[py as usize * self.w + px as usize] += a * 1.2;
+                self.sum[py as usize * self.w + px as usize] += a * level;
             }
         }
     }

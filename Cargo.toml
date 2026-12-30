@@ -12,6 +12,7 @@ rust-version = "1.95"
 [workspace.dependencies]
 num-complex = "0.4.6"
 rustfft = "6"
+decdrm-core = { git = "https://github.com/CasualArclamp/DecDRM", tag = "v0.8.0" }
 decsig-dsp = { path = "crates/decsig-dsp" }
 decsig-modes = { path = "crates/decsig-modes" }
 decsig-engine = { path = "crates/decsig-engine" }
