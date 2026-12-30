@@ -4,6 +4,7 @@
 //! the scrambler repeats each 160 symbols, so the start of the signal is not necessary.
 //! From MIL-STD-188-110C, 5.3.2. Checked against gr-digitalhf.
 
+use crate::burst::{Hit, hunt};
 use crate::fec::{conv_encode, parity, viterbi_open};
 use crate::rls::psk;
 use crate::serial::{
@@ -155,7 +156,7 @@ fn make(k: &Kind, r: &mut Rng, secs: f64) -> Vec<C32> {
         let place = f % k.block();
         if k.rate == 75 {
             let b = bits.next().unwrap();
-            let row = usize::from(b[0]) << 1 | usize::from(b[1]);
+            let row = usize::from(b[0]) << 1 | usize::from(b[0] ^ b[1]);
             let row = if place + 1 == k.block() { row + 4 } else { row };
             s.extend((0..32).map(|i| psk((at(i) + t(chip(row, i))).into(), 8)));
             continue;
@@ -177,6 +178,157 @@ pub fn generate(r: &mut Rng, secs: f64) -> Vec<C32> {
 pub fn generate_4415(r: &mut Rng, secs: f64) -> Vec<C32> {
     let k = KINDS[12 + r.below(2)];
     make(&k, r, secs)
+}
+
+/// Symbols of one segment of the start, and the part of it that is always the same.
+const SEGMENT: usize = 480;
+const SAME: [usize; 9] = [0, 1, 3, 0, 1, 3, 1, 2, 0];
+
+fn segment(rows: &[usize]) -> Vec<C32> {
+    rows.iter().flat_map(|&v| (0..32).map(move |i| psk((START[i] + if chip(v, i) { 4 } else { 0 }).into(), 8))).collect()
+}
+
+/// The start of one transmission. It gives the rate, the interleaver and the place of
+/// the first data symbol, before the data comes.
+struct Start {
+    kind: Kind,
+    /// The first data symbol, half symbols in `Bank::y`.
+    data: i64,
+    /// The clock error, when the start is long enough to show it.
+    slip: Option<f64>,
+    hits: Vec<Hit>,
+}
+
+fn starts(bank: &Bank) -> Vec<Start> {
+    let hits = hunt(bank, &[&segment(&SAME)]);
+    let mut groups: Vec<Vec<Hit>> = vec![];
+    let step = 2 * SEGMENT;
+    // The sequence is similar to itself 96 symbols later: a weak hit near a strong one is that.
+    let strong = |h: &Hit| h.level > 0.15 && hits.iter().all(|o| o.at.abs_diff(h.at) > step * 5 / 8 || o.level < 1.6 * h.level);
+    for h in hits.iter().filter(|h| strong(h)).cloned() {
+        let fits = |g: &Vec<Hit>| {
+            let d = h.at - g[g.len() - 1].at;
+            let off = d % step;
+            d < 6 * step && off.min(step - off) < 24
+        };
+        match groups.last_mut().filter(|g| fits(g)) {
+            Some(g) => g.push(h),
+            None => groups.push(vec![h]),
+        }
+    }
+    groups
+        .into_iter()
+        .filter_map(|hits| {
+            // The power of each of the 8 rows in the parts that carry the rate and the count.
+            let rows: Vec<[[f32; 8]; 5]> = hits
+                .iter()
+                .map(|h| {
+                    std::array::from_fn(|p| {
+                        std::array::from_fn(|v| {
+                            let from = h.at + 2 * 32 * (SAME.len() + p);
+                            let y: C32 = segment(&[v])
+                                .iter()
+                                .enumerate()
+                                .filter_map(|(i, s)| {
+                                    let turn = -h.hz * (2 * i) as f64 / (2.0 * BAUD) * std::f64::consts::TAU;
+                                    Some(bank.y.get(from + 2 * i)? * s.conj() * decsig_dsp::cis(turn))
+                                })
+                                .sum();
+                            y.norm()
+                        })
+                    })
+                })
+                .collect();
+            let all: f32 = rows.iter().flat_map(|r| r.iter().map(|p| p.iter().copied().fold(0.0, f32::max))).sum();
+            let (kind, fit) = KINDS
+                .iter()
+                .map(|k| (*k, rows.iter().map(|r| r[0][k.d.0] + r[1][k.d.1]).sum::<f32>()))
+                .max_by(|a, b| a.1.total_cmp(&b.1))?;
+            // How many segments follow the first hit.
+            let nth = |h: &Hit| (h.at - hits[0].at + step / 2) / step;
+            let count = |c: usize| -> f32 {
+                let one = |(h, r): (&Hit, &[[f32; 8]; 5])| {
+                    let c = c - nth(h);
+                    r[2][c >> 4 & 3 | 4] + r[3][c >> 2 & 3 | 4] + r[4][c & 3 | 4]
+                };
+                hits.iter().zip(&rows).map(one).sum()
+            };
+            let left = (nth(hits.last()?)..if kind.long() { 24 } else { 3 }).max_by(|a, b| count(*a).total_cmp(&count(*b)))?;
+            // Data can look like the fixed part. Then the rate and the counter do not agree.
+            let fit = fit + count(left);
+            let last = hits.last()?;
+            let slip = (nth(last) >= 6).then(|| (last.at - hits[0].at) as f64 / (nth(last) * step) as f64 - 1.0);
+            let rest = (step * (left - nth(last) + 1)) as f64;
+            let data = last.at as i64 + (rest * (1.0 + slip.unwrap_or(0.0))).round() as i64;
+            (fit > 0.8 * all).then_some(Start { kind, data, slip, hits })
+        })
+        .collect()
+}
+
+/// The result while only the start is there.
+fn beginning(bank: &Bank, mode: &'static str, starts: &[Start]) -> Option<Found> {
+    let s = starts.last()?;
+    let best = s.hits.iter().max_by(|a, b| a.level.total_cmp(&b.level))?;
+    let known = segment(&SAME);
+    let mut points = vec![];
+    for h in &s.hits {
+        // One phase for each part of 32 symbols.
+        for (p, k) in known.chunks_exact(32).enumerate() {
+            let at = |i: usize| h.at + 2 * (32 * p + i);
+            let v: Vec<C32> = k
+                .iter()
+                .enumerate()
+                .filter_map(|(i, s)| {
+                    let turn = -h.hz * at(i) as f64 / (2.0 * BAUD) * std::f64::consts::TAU;
+                    Some(bank.y.get(at(i))? * s.conj() * decsig_dsp::cis(turn))
+                })
+                .collect();
+            let mean = v.iter().sum::<C32>() / v.len().max(1) as f32;
+            let unit = mean.conj() / mean.norm_sqr().max(1e-12);
+            points.extend(v.iter().enumerate().map(|(i, v)| Point { t: at(i) as f64 / (2.0 * BAUD), v: v * unit }));
+        }
+    }
+    Some(Found {
+        mode,
+        proved: s.hits.len() >= 2 || best.level > 0.4,
+        quality: best.level.clamp(0.0, 1.0).sqrt(),
+        why: format!("{} start sequences, {:.0} % of a perfect match", s.hits.len(), best.level * 100.0),
+        offset_hz: best.hz,
+        baud: BAUD,
+        detail: format!("Start of a transmission, {}", s.kind.name()),
+        view: View::Constellation,
+        points,
+        items: vec![],
+    })
+}
+
+/// The start that belongs to a part of the signal.
+fn before(starts: &[Start], place: f64) -> Option<&Start> {
+    starts.iter().rfind(|s| (s.data as f64) < place)
+}
+
+/// The end of the block that holds frame `to`, when the input has all of it. A fade at the
+/// end of a message must not remove its last block.
+fn whole(first: i64, to: i64, block: usize, have: i64) -> i64 {
+    let block = block as i64;
+    let end = first + (to - first + block - 1).div_euclid(block) * block;
+    if to > first && end <= have { end } else { to }
+}
+
+/// The standard end mark. Only fill comes after it.
+const END: u32 = 0x4B65_A5B2;
+
+/// Cut the data at the end mark: true when it is there.
+fn end_mark(blocks: &mut Vec<Vec<u8>>) -> bool {
+    let all: Vec<u8> = blocks.concat();
+    let Some(n) = all.windows(32).position(|w| w.iter().fold(0u32, |a, b| a << 1 | u32::from(*b)) == END) else { return false };
+    let mut left = n;
+    for b in blocks.iter_mut() {
+        b.truncate(left);
+        left -= b.len();
+    }
+    blocks.retain(|b| !b.is_empty());
+    true
 }
 
 /// Find frames of `data` + `probe` symbols from the power of the probes.
@@ -312,24 +464,91 @@ pub fn test(x: &[C32]) -> Option<Found> {
     if bank.y.len() < 4000 {
         return None;
     }
-    let (data, lock) = [32, 20]
+    let starts = starts(&bank);
+    let new = |s: &&Start| s.kind.rate != 75;
+    if !starts.is_empty() && !starts.iter().any(|s| s.kind.rate != 75) {
+        return None;
+    }
+    let found = [32, 20]
         .into_iter()
         .filter_map(|d| Some((d, find(&bank, d, if d == 32 { 16 } else { 20 })?)))
-        .max_by(|a, b| a.1.sigma.total_cmp(&b.1.sigma))?;
+        .max_by(|a, b| a.1.sigma.total_cmp(&b.1.sigma));
+    // A known start gives the place of the probes, also for a very short transmission.
+    let from_start = |s: &Start| -> Option<(usize, Lock)> {
+        let frame = s.kind.frame();
+        let slip = s.slip.unwrap_or(0.0);
+        let to = (bank.y.len() as i64 - s.data) / (2 * frame) as i64;
+        let hz = s.hits.iter().map(|h| h.hz * f64::from(h.level)).sum::<f64>() / s.hits.iter().map(|h| f64::from(h.level)).sum::<f64>();
+        let level = s.hits.iter().map(|h| h.level).fold(0.0, f32::max);
+        let sigma = (level * 288.0 - 1.0) * (s.hits.len() as f32).sqrt();
+        (to >= 20).then_some((s.kind.data, Lock { hz, start: s.data as f64, slip, from: 0, to, sigma, level }))
+    };
+    let last = starts.last().filter(new);
+    let covers = |v: &(usize, Lock)| {
+        let end = v.1.start + (2 * (v.0 + if v.0 == 32 { 16 } else { 20 })) as f64 * v.1.to as f64;
+        last.is_none_or(|s| s.kind.data == v.0 && end > s.data as f64 + 4800.0)
+    };
+    // A long start gives a better clock than the search in the data.
+    let long = last.is_some_and(|s| s.slip.is_some());
+    let found = match found {
+        Some(v) if covers(&v) && !long => Some(v),
+        old => last.and_then(from_start).or(old),
+    };
+    // The data of a new transmission is still too short.
+    if last.is_some_and(|s| s.data + (40 * s.kind.frame()) as i64 > bank.y.len() as i64) {
+        return beginning(&bank, "mil-188-110", &starts);
+    }
+    let Some((data, lock)) = found else {
+        last?;
+        return beginning(&bank, "mil-188-110", &starts);
+    };
     let probe = if data == 32 { 16 } else { 20 };
     let frame = data + probe;
     let scr = scramble();
     let z = corrected(x, BAUD, lock.slip, lock.hz);
     let (from, to) = (lock.from.max(((-lock.start) / (2 * frame) as f64).ceil() as i64), lock.to);
     let to = to.min(((z.len() as f64 - lock.start) / (2 * frame) as f64) as i64);
-    let frames = usize::try_from(to - from).ok().filter(|n| *n >= 20)?;
+    let start_of = |f: i64| lock.start + (2 * frame) as f64 * f as f64 * (1.0 + lock.slip);
+    let begun = starts.last().filter(|s| (s.data as f64) < start_of(to)).or_else(|| before(&starts, start_of((from + to) / 2)));
+    // The 75 bit/s waveform has the same scrambler, but no probes.
+    if begun.is_some_and(|s| s.kind.rate == 75) {
+        return if last.is_some() { beginning(&bank, "mil-188-110", &starts) } else { None };
+    }
+    // A new transmission starts after the data of the old one.
+    if starts.last().filter(new).is_some_and(|s| (s.data as f64) > start_of(to)) {
+        return beginning(&bank, "mil-188-110", &starts);
+    }
+    let begun = begun.filter(|s| s.kind.data == data);
+    let first_frame = begun.map(|s| ((s.data as f64 - lock.start) / (2.0 * frame as f64 * (1.0 + lock.slip))).round() as i64);
+    let from = first_frame.map_or(from, |f| f.max(from));
+    let Some(frames) = usize::try_from(to - from).ok().filter(|n| *n >= 20) else {
+        last?;
+        return beginning(&bank, "mil-188-110", &starts);
+    };
     let start = (lock.start / (1.0 + lock.slip)).round() as i64 + 2 * from * frame as i64;
-    let slots: Vec<Slot> = (0..frames * frame)
-        .map(|k| {
-            let s = scr[((from * frame as i64).rem_euclid(TURN as i64) as usize + k) % TURN];
-            if k % frame < data { Slot::Data(s) } else { Slot::Known(psk(s.into(), 8)) }
-        })
-        .collect();
+    // The probes before the end of a block carry the message, so their signs are known
+    // when the block is known.
+    let make_slots = |found: Option<(Kind, usize)>| -> Vec<Slot> {
+        (0..frames * frame)
+            .map(|k| {
+                let s = scr[((from * frame as i64).rem_euclid(TURN as i64) as usize + k) % TURN];
+                let (f, i) = (k / frame, k % frame);
+                if i < data {
+                    return Slot::Data(s);
+                }
+                let Some((kind, p)) = found else { return Slot::Known(psk(s.into(), 8)) };
+                let place = (f + kind.block() - p) % kind.block();
+                let d = [kind.d.0, kind.d.1].get((place + 2).wrapping_sub(kind.block())).copied().unwrap_or(0);
+                let turn = i - data < 16 && chip(d, i - data);
+                Slot::Sure(psk((s + if turn { 4 } else { 0 }).into(), 8))
+            })
+            .collect()
+    };
+    let begin = match (begun, first_frame) {
+        (Some(s), Some(f)) => Some((s.kind, (f - from).rem_euclid(s.kind.block() as i64) as usize)),
+        _ => None,
+    };
+    let slots = make_slots(begin);
     let learn = 480;
     let first = equalise(&z, start, &slots, Set::Psk(0), learn);
     let rough = psk_set(&first);
@@ -343,15 +562,14 @@ pub fn test(x: &[C32]) -> Option<Found> {
         let (a, b) = good_frames(out, frame);
         block(&probes(&out[a * frame..b * frame]), data).map(|(k, p)| (k, (p + a) % k.block()))
     };
-    let found = look(&out);
-    if let Some((k, _)) = &found
-        && Set::Psk(k.bits) != set
-    {
+    let found = begin.or_else(|| look(&out));
+    if let Some((k, _)) = &found {
         set = Set::Psk(k.bits);
-        out = upright(equalise(&z, start, &slots, set, learn));
+        out = equalise(&z, start, &make_slots(found), set, learn);
     }
     let bits = set.bits();
     let (head, tail) = good_frames(&out, frame);
+    let tail = found.map_or(tail, |(k, p)| whole(p as i64, tail as i64, k.block(), frames as i64) as usize);
     let at = |k: usize| (start as f64 + 2.0 * k as f64) * (1.0 + lock.slip) / (2.0 * BAUD);
     let points: Vec<Point> = out[head * frame..tail * frame].iter().filter(|v| v.data).map(|v| Point { t: at(v.k), v: v.v }).collect();
     let soft: Vec<f32> = out.iter().filter(|v| v.data).flat_map(|v| soft_bits(set, v)).collect();
@@ -368,7 +586,7 @@ pub fn test(x: &[C32]) -> Option<Found> {
         let p = p + (head.saturating_sub(p + 1)).div_ceil(k.block()) * k.block();
         let skip = p * data * bits;
         detail += &format!(", {}", k.name());
-        if let Some((blocks, inter)) = soft
+        if let Some((mut blocks, inter)) = soft
             .get(skip..)
             .filter(|s| !s.is_empty())
             .and_then(|s| correct(&k, &s[..s.len().min((tail - p.min(tail)) * data * bits)], tail - p.min(tail)))
@@ -376,12 +594,15 @@ pub fn test(x: &[C32]) -> Option<Found> {
             if !inter && k.rows > 0 {
                 detail = format!("{}, {} bit/s, no interleaver", set.name(), k.rate);
             }
+            if end_mark(&mut blocks) {
+                detail += ", end mark";
+            }
             items.extend(blocks.into_iter().enumerate().map(|(i, b)| Item { t: at((p + (i + 1) * k.block()) * frame), out: Out::Data(b) }));
         }
     }
     Some(Found {
         mode: "mil-188-110",
-        proved: lock.sigma > 25.0 && lock.level * probe as f32 > 1.6,
+        proved: lock.sigma > 25.0 && lock.level * probe as f32 > 1.6 || begun.is_some_and(|s| s.hits.len() >= 2),
         // Without the message in the probes, a STANAG 4415 signal can look the same.
         quality: lock.level.sqrt().min(1.0) * if found.is_some() { 1.0 } else { 0.7 },
         why: format!("{frames} known probes of {probe} symbols, {:.0} sigma over the noise", lock.sigma),
@@ -397,8 +618,19 @@ pub fn test(x: &[C32]) -> Option<Found> {
 /// STANAG 4415: each pair of bits is one of four sequences of 32 chips.
 pub fn test_4415(x: &[C32]) -> Option<Found> {
     let bank = Bank::new(x, BAUD, 32);
-    if bank.y.len() < 8000 {
+    if bank.y.len() < 4000 {
         return None;
+    }
+    let starts = starts(&bank);
+    let found_other = !starts.is_empty();
+    let starts: Vec<Start> = starts.into_iter().filter(|s| s.kind.rate == 75).collect();
+    if found_other && starts.is_empty() {
+        return None;
+    }
+    let early = || beginning(&bank, "stanag-4415", &starts);
+    let data_soon = starts.last().is_some_and(|s| s.data + 2000 > bank.y.len() as i64);
+    if bank.y.len() < 8000 || data_soon {
+        return early();
     }
     let scr = scramble();
     let seqs: Vec<Vec<C32>> =
@@ -437,7 +669,7 @@ pub fn test_4415(x: &[C32]) -> Option<Found> {
     });
     let (hz, (sigma, level, phase, first)) = all.into_iter().max_by(|a, b| a.1.0.total_cmp(&b.1.0))?;
     if sigma < 8.0 {
-        return None;
+        return early();
     }
     let first = first + (skip / 64) as i64;
     let c = bank.at(&seqs, hz);
@@ -454,7 +686,16 @@ pub fn test_4415(x: &[C32]) -> Option<Found> {
     };
     let top = |f: i64, s: i64| (0..8).filter_map(|w| power(f, w, s)).map(|v| v.norm_sqr()).max_by(f32::total_cmp);
     let (start, slip, from, to) = follow((first, first + part as i64), phase as f64, 32.0, 2.72 / 32.0, top);
-    let frames = usize::try_from(to - from).ok()?;
+    let place = |f: i64| start + 64.0 * f as f64 * (1.0 + slip);
+    if starts.last().is_some_and(|s| (s.data as f64) > place(to)) {
+        return early();
+    }
+    let begun = starts.last();
+    let first_frame = begun.map(|s| ((s.data as f64 - start) / (64.0 * (1.0 + slip))).round() as i64);
+    let from = first_frame.map_or(from, |f| f.max(from));
+    let have = ((bank.y.len() as f64 - start) / (64.0 * (1.0 + slip))) as i64 - 1;
+    let to = begun.zip(first_frame).map_or(to, |(s, f)| whole(f, to, s.kind.block(), have));
+    let Some(frames) = usize::try_from(to - from).ok().filter(|n| *n >= 20) else { return early() };
     let shift = |f: i64| (start - phase as f64 + slip * (64 * f) as f64).round() as i64;
     // The power of each row, with the energy of late paths (up to 5 ms) added.
     let rows: Vec<[f32; 8]> = (from..to)
@@ -481,13 +722,17 @@ pub fn test_4415(x: &[C32]) -> Option<Found> {
             found = Some((*k, (p + 1) % n));
         }
     }
+    if let (Some(s), Some(f)) = (begun, first_frame) {
+        found = Some((s.kind, (f - from).rem_euclid(s.kind.block() as i64) as usize));
+    }
     let soft: Vec<f32> = rows
         .iter()
         .enumerate()
         .flat_map(|(f, r)| {
             let special = found.is_some_and(|(k, p)| (f + k.block() - p) % k.block() + 1 == k.block());
             let r = if special { &r[4..] } else { &r[..4] };
-            [max(&r[2..]) - max(&r[..2]), r[1].max(r[3]) - r[0].max(r[2])]
+            // The modified Gray step of the standard: 11 is row 2, and 10 is row 3.
+            [max(&r[2..]) - max(&r[..2]), r[1].max(r[2]) - r[0].max(r[3])]
         })
         .collect();
     let at = |f: usize| (start + slip * (64 * (from + f as i64)) as f64 + (64 * (from + f as i64)) as f64) / (2.0 * BAUD);
@@ -511,14 +756,18 @@ pub fn test_4415(x: &[C32]) -> Option<Found> {
     let mut detail = "4 sequences of 32 chips, 75 bit/s".to_string();
     if let Some((k, p)) = found {
         detail += if k.long() { ", long interleaver" } else { ", short interleaver" };
-        if let Some((blocks, _)) = soft.get(2 * p..).filter(|s| !s.is_empty()).and_then(|s| correct(&k, s, frames - p)) {
+        if let Some((mut blocks, _)) = soft.get(2 * p..).filter(|s| !s.is_empty()).and_then(|s| correct(&k, s, frames - p)) {
+            if end_mark(&mut blocks) {
+                detail += ", end mark";
+            }
             items.extend(blocks.into_iter().enumerate().map(|(i, b)| Item { t: at(p + (i + 1) * k.block()), out: Out::Data(b) }));
         }
     }
     Some(Found {
         mode: "stanag-4415",
-        proved: sigma > 25.0 && (found.is_some() || level > 0.6),
-        quality: level.sqrt().min(1.0),
+        proved: sigma > 25.0 && (found.is_some() || level > 0.6) || begun.is_some_and(|s| s.hits.len() >= 2),
+        // The parity rule of the code is a second proof.
+        quality: if items.iter().any(|i| matches!(i.out, Out::Data(_))) { 1.0 } else { level.sqrt().min(1.0) },
         why: format!("{frames} known sequences of 32 chips, {sigma:.0} sigma over the noise"),
         offset_hz: hz + f64::from(fine.arg()) / std::f64::consts::TAU * BAUD / 32.0,
         baud: BAUD,
@@ -548,5 +797,43 @@ mod tests {
             let text = crate::codes::auto(&data).map_or(String::new(), |a| a.text);
             assert!(text.contains(if k.rate > 150 { "brown fox jumps" } else { "fox" }), "{}: {} {text}", k.name(), f.detail);
         }
+    }
+
+    fn data(f: &Found) -> Vec<u8> {
+        f.items.iter().filter_map(|i| if let Out::Data(d) = &i.out { Some(d.clone()) } else { None }).flatten().collect()
+    }
+
+    /// The input grows from the start of a message. Its rate must be correct at once.
+    #[test]
+    fn a_new_message_shows_its_rate_early() {
+        for k in KINDS.iter().filter(|k| k.long() && k.rate <= 600) {
+            let mut r = Rng::new(8);
+            // A generator starts at any place, so take one that starts early.
+            let x = (0..40)
+                .map(|_| make(k, &mut r, 14.0))
+                .find(|x| starts(&Bank::new(x, BAUD, 32)).iter().any(|s| s.hits.len() >= 12))
+                .expect("a long start");
+            let y = chan::pass(&x, &chan::model("awgn").unwrap(), 5.0, 10.0, 3);
+            for secs in [2.0, 5.0, 8.0, 11.0] {
+                let part = &y[..(secs * decsig_dsp::FS) as usize];
+                let f = if k.rate == 75 { test_4415(part) } else { test(part) }.unwrap_or_else(|| panic!("{} {secs} s", k.name()));
+                println!("{} {secs} s: {}", k.name(), f.detail);
+                assert!(f.proved && f.detail.contains(&k.name()), "{} {secs} s: {}", k.name(), f.detail);
+            }
+        }
+    }
+
+    /// The end mark cuts the data, also with zeros after it.
+    #[test]
+    fn the_end_mark_ends_the_data() {
+        let mark: Vec<u8> = (0..32).rev().map(|i| (END >> i & 1) as u8).collect();
+        let mut all = vec![1u8, 0, 1, 1, 0, 0, 1];
+        all.extend(&mark);
+        all.extend([0; 41]);
+        let mut blocks: Vec<Vec<u8>> = all.chunks(40).map(<[u8]>::to_vec).collect();
+        assert!(end_mark(&mut blocks));
+        assert_eq!(blocks.concat(), [1, 0, 1, 1, 0, 0, 1]);
+        assert!(!end_mark(&mut vec![vec![0; 100]]));
+        assert!(data(&Found::default()).is_empty());
     }
 }

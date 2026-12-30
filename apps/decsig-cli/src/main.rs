@@ -5,6 +5,7 @@ use decsig_dsp::chan::{model, models, pass};
 use decsig_dsp::file::{Kind, Recording, read, write_audio};
 use decsig_dsp::{C32, FS, Rng, channel, spec};
 use decsig_engine::identify::{AUDIO_CENTRES, BROADCAST, identify, is_wide, name};
+use decsig_engine::live::{Live, Source};
 use decsig_engine::{Report, State, measure};
 use decsig_modes::codes::{self, Code};
 use decsig_modes::{Found, Out, all, mode};
@@ -15,6 +16,7 @@ const HELP: &str = "decsig: name and decode HF signals
 
   decsig identify FILE [--centre HZ] [--width HZ] [--start S] [--seconds S]
                        [--iq | --audio] [--json] [--mode ID] [--code CODE]
+  decsig watch FILE [--speed X]    run a file as a live signal, and print each change
   decsig bits FILE [--code CODE]   read a text file of 0 and 1
   decsig score FILE...             one line for each file
   decsig make MODE FILE.wav [--seconds S] [--snr DB] [--channel KEY] [--seed N]
@@ -70,6 +72,42 @@ fn run(r: &Recording, centre: Option<f64>, width: Option<f64>) -> (Report, f64) 
     (first, c)
 }
 
+/// Run a file as a live signal and print each change of the name, with its time.
+fn watch(file: &Path, kind: Kind, speed: f64) {
+    let live = Live::start(Source::File { path: file.to_path_buf(), kind, again: false }, speed);
+    let (mut last, mut seen, mut data) = (String::new(), 0, vec![]);
+    loop {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let mut v = live.view();
+        v.fresh = false;
+        let items = std::mem::take(&mut v.items);
+        for i in items {
+            if let Out::Data(b) = i.out {
+                data.extend(b);
+            }
+        }
+        (v.rows, v.points) = (vec![], vec![]);
+        if v.reports != seen {
+            seen = v.reports;
+            let name = v.report.as_ref().map_or("-".into(), |r| {
+                let d = r.found.as_ref().map_or("", |f| f.detail.as_str());
+                let d = d.split(", symbol").next().unwrap_or(d);
+                r.top().map_or("Unknown".into(), |t| format!("{} ({}) {d}", t.entry.name, t.state.word()))
+            });
+            if name != last {
+                println!("{:7.1} s  {name}   [look {:.2} s]", v.now, v.cost);
+                last = name;
+            }
+        }
+        if v.ended && v.looked >= v.now {
+            break;
+        }
+    }
+    if let Ok(t) = decode(&data, "auto") {
+        println!("{t}");
+    }
+}
+
 fn cut(r: &mut Recording, start: f64, seconds: f64) {
     let a = ((start * r.rate) as usize).min(r.x.len());
     let b = (a + (seconds * r.rate) as usize).min(r.x.len());
@@ -107,6 +145,9 @@ fn bits(f: &Found) -> Vec<u8> {
 
 fn decode(b: &[u8], code: &str) -> Result<String, String> {
     if code == "auto" {
+        if let Some((note, text)) = decsig_modes::packet::read(b) {
+            return Ok(format!("Auto: {note}\n{text}"));
+        }
         return Ok(match codes::auto(b) {
             Some(a) => format!("Auto: {}, from bit {}\n{}\n", a.format.label(), a.at, a.text),
             None => format!("Auto: no format gives readable text in {} bits\n", b.len()),
@@ -221,6 +262,11 @@ fn command(mut a: Args) -> Result<(), String> {
                     None => println!("{}\n{}", f.detail, text(f)),
                 }
             }
+        }
+        "watch" => {
+            let speed = a.number("--speed")?.unwrap_or(1.0);
+            let file = a.0.first().ok_or("name a file")?;
+            watch(Path::new(file), kind, speed);
         }
         "bits" => {
             let code = a.value("--code")?.unwrap_or("auto".into());

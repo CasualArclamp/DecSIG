@@ -158,6 +158,9 @@ impl Reader {
                         let (f, at) = codes::fit(&bits, c);
                         (f.label(), codes::read(&bits, f, at))
                     }
+                    Show::Decoder | Show::Auto if let Some((note, text)) = decsig_modes::packet::read(&bits) => {
+                        (format!("Auto: {note}"), text)
+                    }
                     Show::Decoder | Show::Auto => match codes::auto_after(&bits, old.map(|o| o.0)) {
                         Some(a) => {
                             old = Some((a.format, bits.len()));

@@ -10,6 +10,8 @@ use decsig_dsp::{C32, C64, FS, mix, resample, spec};
 pub enum Slot {
     /// Known, but its sign can carry a message.
     Known(C32),
+    /// Known with its sign, so the phase cannot lock upside down.
+    Sure(C32),
     /// Data with a scrambler value.
     Data(u8),
     /// Not used.
@@ -205,6 +207,7 @@ pub fn equalise(z: &[C32], start: i64, slots: &[Slot], set: Set, learn: usize) -
                 let flip = turn == 1 && (v * s.conj()).re < 0.0;
                 (if flip { -s } else { s }, true, v * s.conj(), 0)
             }
+            Slot::Sure(s) => (s, true, v * s.conj(), 0),
             Slot::Skip => (C32::ZERO, false, C32::ONE, 0),
             Slot::Data(scr) => {
                 let clean = if matches!(set, Set::Psk(_)) { v * psk(scr.into(), 8).conj() } else { v };
@@ -423,6 +426,6 @@ pub fn follow(sure: (i64, i64), start: f64, frame: f64, chance: f32, hit: impl F
     let (mx, my) = (good.iter().map(&x).sum::<f64>() / n, good.iter().map(|v| v.1 as f64).sum::<f64>() / n);
     let xx: f64 = good.iter().map(|v| (x(v) - mx).powi(2)).sum();
     let xy: f64 = good.iter().map(|v| (x(v) - mx) * (v.1 as f64 - my)).sum();
-    let slip = if xx > 0.0 { (xy / xx).clamp(-4e-4, 4e-4) } else { 0.0 };
+    let slip = if xx > 0.0 { (xy / xx).clamp(-1e-3, 1e-3) } else { 0.0 };
     (start + my - slip * mx, slip, from, to)
 }

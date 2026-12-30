@@ -87,7 +87,7 @@ pub fn test_slew(x: &[C32]) -> Option<Found> {
     let set = if fields > 0 { psk_set(&noise) } else { Set::Psk(2) };
     Some(Found {
         mode: "link-11-slew",
-        proved: best.level > 0.25,
+        proved: best.level > if fields > 0 { 0.35 } else { 0.7 },
         quality: best.level.clamp(0.0, 1.0).sqrt(),
         why: format!("{} start sequences, {:.0} % of a perfect match, {fields} fields", hits.len(), best.level * 100.0),
         offset_hz: best.hz,

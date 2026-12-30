@@ -11,6 +11,7 @@ num-complex.workspace = true
 rustfft.workspace = true
 decsig-dsp.workspace = true
 decdrm-core.workspace = true
+flate2.workspace = true
 
 [lints]
 workspace = true

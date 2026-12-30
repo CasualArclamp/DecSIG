@@ -17,6 +17,7 @@ pub mod ft8;
 pub mod hfdl;
 pub mod link11;
 pub mod m110a;
+pub mod packet;
 pub mod parallel;
 pub mod psk31;
 pub mod rls;

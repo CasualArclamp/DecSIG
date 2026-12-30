@@ -763,6 +763,7 @@ version = "0.0.1"
 dependencies = [
  "decdrm-core",
  "decsig-dsp",
+ "flate2",
  "num-complex",
  "rustfft",
 ]

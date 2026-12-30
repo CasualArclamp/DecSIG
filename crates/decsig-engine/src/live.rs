@@ -22,6 +22,14 @@ const MEMORY: f64 = 40.0;
 /// The first look, and the time between looks.
 const FIRST: f64 = 3.0;
 const STEP: f64 = 1.0;
+/// Seconds that an analysis sees when a message can only be read from its start.
+const LONG: f64 = 34.0;
+/// A proved signal that is silent for this time can have a follower.
+const QUIET: f64 = 1.2;
+/// The shortest signal after a silent one that gets a look, and the length of a look at
+/// the newest part when nothing is proved.
+const NEXT: f64 = 1.2;
+const NEWEST: f64 = 4.0;
 /// A window starts at a multiple of this, so that fax lines keep their place.
 const GRID: f64 = 2.0;
 pub const ROWS_PER_SECOND: f64 = 30.0;
@@ -355,15 +363,78 @@ struct Sent {
     mode: Option<String>,
     points: f64,
     items: f64,
+    data: f64,
     lines: Vec<(f64, String)>,
+}
+
+/// A proved signal.
+struct Lock {
+    mode: String,
+    /// The centre of the channel in the source, and of the signal in the channel.
+    centre: f64,
+    offset: f64,
+    /// The end of its last symbol, seconds.
+    end: f64,
+    /// The start of the part that proved it.
+    since: f64,
+}
+
+/// Seconds without output that are usual for a mode. Its signal is not at its end.
+fn pause(mode: &str) -> f64 {
+    match mode {
+        "ft8" => 16.0,
+        "cw" | "dsc" | "hfdl" => 5.0,
+        "ale-2g" | "ale-3g" => 2.5,
+        _ => 2.0,
+    }
+}
+
+/// One look at a part of the source.
+struct Look {
+    report: Report,
+    centre: f64,
+    width: f64,
+}
+
+fn look(x: &[C32], rate: f64, iq: bool, tune: Tune, wide: bool, keep: Option<f64>) -> Look {
+    let centre = match (keep, tune.auto) {
+        (Some(c), true) => c,
+        (_, false) => tune.centre,
+        _ => {
+            let n = ((rate / 10.0) as usize).max(64);
+            let bin = rate / n as f64;
+            band(&spec::psd(x, n), bin).map_or(0.0, |(a, b, _)| ((a + b) as f64 / 2.0 - (n / 2) as f64) * bin)
+        }
+    };
+    let width = if tune.auto { if wide { BROADCAST } else { CHANNEL } } else { tune.width.min(10_000.0) };
+    let y = channel(x, rate, centre, width);
+    let hints: Vec<f64> = if iq { vec![0.0] } else { AUDIO_CENTRES.iter().map(|a| a - centre).chain([0.0]).collect() };
+    Look { report: identify(&y, &hints), centre, width }
+}
+
+/// The end of the last symbol or output, seconds from the start of the window.
+fn last_sign(r: &Report) -> f64 {
+    let Some(f) = &r.found else { return 0.0 };
+    // The points of some modes continue in the noise, so the output counts first.
+    let end = f.items.iter().map(|i| i.t).fold(0.0, f64::max);
+    if end > 0.0 { end } else { f.points.iter().map(|p| p.t).fold(0.0, f64::max) }
+}
+
+/// Is this report a new signal after a mode? The two serial modes share their scrambler,
+/// so a change between them needs a start or a block that shows the bit rate.
+fn follows(r: &Report, old: &str) -> bool {
+    let serial = |m: &str| matches!(m, "mil-188-110" | "stanag-4415");
+    r.state == State::Proved
+        && r.found.as_ref().is_some_and(|f| f.mode != old && (!(serial(f.mode) && serial(old)) || f.detail.contains("interleaver")))
 }
 
 fn analyse(s: &Shared) {
     let mut last = 0.0;
     let mut turn = 0u64;
     let mut sent = Sent::default();
-    // The mode that is proved, and its centre in the source.
-    let mut lock: Option<(String, f64)> = None;
+    let mut lock: Option<Lock> = None;
+    // The signals before this time are at their end.
+    let mut begin = 0.0f64;
     let mut wide = false;
     let mut age = 0;
     while !s.stop.load(Ordering::Relaxed) {
@@ -373,7 +444,9 @@ fn analyse(s: &Shared) {
             (v.now, v.rate, v.iq, v.ended || v.wait, v.cut)
         };
         let changed = new != turn;
-        if rate <= 0.0 || now - cut < FIRST && !ended || (now - last < STEP && !changed && !(ended && now > last)) {
+        let from = cut.max(if changed { 0.0 } else { begin });
+        let first = if from > cut { NEXT } else { FIRST };
+        if rate <= 0.0 || now - from < first && !ended || (now - last < STEP && !changed && !(ended && now > last)) {
             if ended && (rate <= 0.0 || now < 1.0) {
                 let mut v = s.view.lock().unwrap();
                 v.looked = now;
@@ -387,45 +460,111 @@ fn analyse(s: &Shared) {
         if changed {
             turn = new;
             lock = None;
+            begin = 0.0;
             sent = Sent::default();
         }
         // After a slow look, the window also covers all that came since then.
         let from_last = if changed { now } else { last - GRID };
         last = now;
         let clock = Instant::now();
-        let (x, t0) = {
+        // The samples from a time to now, and the true time of the first one.
+        let part = |from: f64| -> (Vec<C32>, f64) {
             let m = s.memory.lock().unwrap();
-            let (from, end) = (m.base as f64 / rate, (m.base + m.x.len() as u64) as f64 / rate);
-            let t0 = from.max(cut).max((((end - WINDOW).min(from_last) / GRID).floor() * GRID).max(0.0));
-            let a = ((t0 * rate).round() as u64 - m.base) as usize;
-            (m.x[a.min(m.x.len())..].to_vec(), t0)
+            let t0 = from.max(m.base as f64 / rate);
+            let a = ((t0 * rate).round() as u64).saturating_sub(m.base) as usize;
+            let b = ((now * rate) as u64).saturating_sub(m.base) as usize;
+            let b = b.min(m.x.len());
+            (m.x[a.min(b)..b].to_vec(), t0)
         };
-        let centre = match (&lock, tune.auto) {
-            (Some((_, c)), true) => *c,
-            (_, false) => tune.centre,
-            _ => {
-                let n = ((rate / 10.0) as usize).max(64);
-                let bin = rate / n as f64;
-                band(&spec::psd(&x, n), bin).map_or(0.0, |(a, b, _)| ((a + b) as f64 / 2.0 - (n / 2) as f64) * bin)
+        let serial = lock.as_ref().is_some_and(|l| matches!(l.mode.as_str(), "mil-188-110" | "stanag-4415"));
+        let window = if serial { LONG } else { WINDOW };
+        let from = (((now - window).min(from_last) / GRID).floor() * GRID).max(begin).max(cut).max(0.0);
+        let newest = (now - NEWEST).max(from);
+        let mut result: Option<(Look, f64)> = None;
+        // Nothing new goes to the window: the next look takes the full time.
+        let mut name_only = false;
+        if let Some(l) = &lock {
+            // With a proved mode, only its own test runs. It reads the old part again, so
+            // that the error correction has all of a message.
+            let old = s.view.lock().unwrap().report.clone();
+            let width = if tune.auto { if wide { BROADCAST } else { CHANNEL } } else { tune.width.min(10_000.0) };
+            let read = |from: f64| {
+                let (x, t0) = part(from);
+                let y = channel(&x, rate, l.centre, width);
+                let m = measure(&y);
+                let again = |c: f64| try_mode(&y, &l.mode, c, m.width_hz).filter(|f| f.proved);
+                let f = again(l.offset).or_else(|| again(m.centre_hz))?;
+                let mut r = (**old.as_ref()?).clone();
+                r.measured = m;
+                r.candidates[0].score = r.candidates[0].score.max(0.9);
+                r.candidates[0].why.clone_from(&f.why);
+                r.found = Some(f);
+                Some((r, t0))
+            };
+            // Old noise can hide the signal in the full window. Then use only the part
+            // that proved it.
+            let (quick, t0) = match read(from) {
+                Some((r, t)) => (Some(r), t),
+                None if l.since > from + 0.5 => {
+                    begin = l.since;
+                    read(l.since).map_or((None, from), |(r, t)| (Some(r), t))
+                }
+                None => (None, from),
+            };
+            let end = quick.as_ref().map_or(l.end, |r| (t0 + last_sign(r)).max(l.end));
+            let silent = now - end;
+            if let Some(report) = quick {
+                result = Some((Look { report, centre: l.centre, width }, t0));
             }
-        };
-        let width = if tune.auto { if wide { BROADCAST } else { CHANNEL } } else { tune.width.min(10_000.0) };
-        let y = channel(&x, rate, centre, width);
-        let hints: Vec<f64> = if iq { vec![0.0] } else { AUDIO_CENTRES.iter().map(|a| a - centre).chain([0.0]).collect() };
-        // With a proved mode, only its own test runs; each sixth look tests all modes again.
-        let quick = lock.as_ref().filter(|_| age % 6 != 5).and_then(|(id, _)| {
-            let m = measure(&y);
-            let f = try_mode(&y, id, m.centre_hz, m.width_hz).or_else(|| try_mode(&y, id, 0.0, m.width_hz)).filter(|f| f.proved)?;
-            let old = s.view.lock().unwrap().report.clone()?;
-            let mut r = (*old).clone();
-            r.measured = m;
-            r.candidates[0].score = r.candidates[0].score.max(0.9);
-            r.candidates[0].why.clone_from(&f.why);
-            r.found = Some(f);
-            Some(r)
+            // A follower: only the part after the old signal counts.
+            if silent > QUIET + 0.2 {
+                let (x, t1) = part(end + 0.1);
+                let next = look(&x, rate, iq, tune, false, None);
+                if follows(&next.report, &l.mode) {
+                    begin = end + 0.1;
+                    result = Some((next, t1));
+                } else if silent > pause(&l.mode) + 0.5 {
+                    // The signal is at its end. Show its last output one time first.
+                    // The same mode again needs no new start of the output.
+                    let same = next.report.found.as_ref().is_some_and(|f| f.mode == l.mode || f.proved && !follows(&next.report, &l.mode));
+                    if !same && (result.is_none() || silent > pause(&l.mode) + 1.5) {
+                        begin = end + 0.1;
+                        result = Some((next, t1));
+                    } else if result.is_none() && next.report.found.as_ref().is_some_and(|f| f.mode == l.mode) {
+                        result = Some((next, t1));
+                    }
+                }
+            } else if age % 6 == 5 && result.is_some() {
+                // A different mode can fit the same signal better.
+                let (x, _) = part(newest.max(now - 8.0));
+                let other = look(&x, rate, iq, tune, wide, Some(l.centre));
+                let better = follows(&other.report, &l.mode)
+                    && other.report.found.as_ref().is_some_and(|f| f.quality > 0.9)
+                    && other.report.candidates.iter().all(|c| c.entry.id != l.mode || c.state != State::Proved);
+                if better {
+                    name_only = true;
+                    result = Some((other, now));
+                }
+            }
+        } else if newest > from + 1.0 {
+            // The new part first: old noise must not hide a new signal.
+            let (x, t0) = part(newest);
+            let l = look(&x, rate, iq, tune, false, None);
+            if l.report.state == State::Proved {
+                name_only = true;
+                result = Some((l, t0));
+            }
+        }
+        // One weak look does not remove a proved name.
+        if result.is_none() && lock.as_ref().is_some_and(|l| now - l.end < pause(&l.mode)) {
+            s.view.lock().unwrap().looked = now;
+            continue;
+        }
+        let (Look { report: mut r, centre, width }, t0) = result.unwrap_or_else(|| {
+            let (x, t0) = part(from);
+            (look(&x, rate, iq, tune, wide, lock.as_ref().map(|l| l.centre)), t0)
         });
         age += 1;
-        let mut r = quick.unwrap_or_else(|| identify(&y, &hints));
         // DRM keeps the wide channel. Each other wide signal gets one look with it.
         let drm = r.found.as_ref().is_some_and(|f| f.mode == "drm");
         wide = tune.auto && (drm || !wide && is_wide(&r));
@@ -436,49 +575,62 @@ fn analyse(s: &Shared) {
         let mode = r.found.as_ref().map(|f| f.mode.to_string());
         let mut v = s.view.lock().unwrap();
         if changed || mode.is_some() && mode != sent.mode {
-            sent = Sent { mode: mode.clone(), points: t0, items: t0, lines: vec![] };
+            let t = if name_only { from } else { t0 };
+            sent = Sent { mode: mode.clone(), points: t, items: t, data: t, lines: vec![] };
             v.fresh = true;
             v.points.clear();
             v.items.clear();
         }
+        let end = t0 + last_sign(&r);
         lock = None;
         if let Some(f) = &mut r.found {
             if f.proved {
-                lock = Some((f.mode.to_string(), centre));
+                let offset = f.offset_hz;
+                lock = Some(Lock { mode: f.mode.to_string(), centre, offset, end: if name_only { now } else { end }, since: t0 });
             }
             v.view = Some(f.view);
-            let mark = sent.points;
-            for p in std::mem::take(&mut f.points) {
-                let t = p.t + t0;
-                if t > mark + 1e-4 {
-                    sent.points = sent.points.max(t);
-                    v.points.push(Point { t, v: p.v });
-                }
-            }
+            let (points, items) = (std::mem::take(&mut f.points), std::mem::take(&mut f.items));
             // Two looks can put the same item at slightly different times.
-            let slack = match f.items.first().map(|i| &i.out) {
+            let slack = match items.first().map(|i| &i.out) {
                 Some(Out::Row(_)) => 0.1,
                 Some(Out::Bits(_)) => 0.03,
                 _ => 0.02,
             };
-            let mark = sent.items;
-            for i in std::mem::take(&mut f.items) {
-                let t = i.t + t0;
-                let new = if let Out::Line(l) = &i.out {
-                    let old = sent.lines.iter().any(|o| (o.0 - t).abs() < 1.5 && o.1 == *l);
-                    if !old {
-                        sent.lines.push((t, l.clone()));
+            if !name_only {
+                let mark = sent.points;
+                for p in points {
+                    let t = p.t + t0;
+                    if t > mark + 1e-4 {
+                        sent.points = sent.points.max(t);
+                        v.points.push(Point { t, v: p.v });
                     }
-                    !old
-                } else {
-                    t > mark + slack
-                };
-                if new {
-                    sent.items = sent.items.max(t);
-                    v.items.push(Item { t, out: i.out });
                 }
+                // The corrected data comes later than the bits, so it has its own mark.
+                let (mark, mark_data) = (sent.items, sent.data);
+                for i in items {
+                    let t = i.t + t0;
+                    let new = match &i.out {
+                        Out::Line(l) => {
+                            let old = sent.lines.iter().any(|o| (o.0 - t).abs() < 1.5 && o.1 == *l);
+                            if !old {
+                                sent.lines.push((t, l.clone()));
+                            }
+                            !old
+                        }
+                        Out::Data(_) => t > mark_data + 0.1,
+                        _ => t > mark + slack,
+                    };
+                    if new {
+                        if matches!(i.out, Out::Data(_)) {
+                            sent.data = sent.data.max(t);
+                        } else {
+                            sent.items = sent.items.max(t);
+                        }
+                        v.items.push(Item { t, out: i.out });
+                    }
+                }
+                sent.lines.retain(|l| l.0 > t0 - 5.0);
             }
-            sent.lines.retain(|l| l.0 > t0 - 5.0);
         } else {
             v.view = None;
         }
@@ -487,6 +639,10 @@ fn analyse(s: &Shared) {
         v.cost = clock.elapsed().as_secs_f64();
         v.reports += 1;
         v.report = Some(Arc::new(r));
+        if name_only {
+            // The full look follows at once.
+            last = now - STEP;
+        }
     }
 }
 
@@ -531,5 +687,35 @@ mod tests {
         let _ = std::fs::remove_file(path);
         let good = got.matches(text.trim()).count();
         assert!(good >= 5, "{good} good lines in: {got}");
+    }
+
+    /// A second signal gets its name soon after it starts.
+    #[test]
+    fn a_new_mode_replaces_the_old_one() {
+        let mut r = Rng::new(9);
+        let make = |id: &str, secs: f64, r: &mut Rng| (decsig_modes::mode(id).unwrap().generate)(r, secs);
+        let mut x = make("ale-2g", 8.0, &mut r);
+        x.resize(x.len() + FS as usize, C32::ZERO);
+        let change = x.len() as f64 / FS;
+        x.extend(make("stanag-4285", 9.0, &mut r));
+        let y = chan::pass(&x, &chan::model("awgn").unwrap(), 12.0, 0.0, 4);
+        let path = std::env::temp_dir().join(format!("decsig-change-{}.wav", std::process::id()));
+        write_audio(&path, &y, FS as u32, 1800.0).unwrap();
+        let live = Live::start(Source::File { path: path.clone(), kind: Kind::Audio, again: false }, 1.0);
+        let clock = Instant::now();
+        let (mut old, mut at) = (false, None);
+        while clock.elapsed().as_secs() < 40 && at.is_none() {
+            std::thread::sleep(Duration::from_millis(50));
+            let v = live.view();
+            let Some(t) = v.report.as_ref().and_then(|r| r.top()).filter(|t| t.state == State::Proved) else { continue };
+            old |= t.entry.id == "ale-2g";
+            if t.entry.id == "stanag-4285" {
+                at = Some(v.now);
+            }
+        }
+        let _ = std::fs::remove_file(path);
+        println!("change at {change:.1} s, name at {at:?}");
+        // 5 s also permits a slow computer. The usual time is about 2 s.
+        assert!(old && at.is_some_and(|t| t - change < 5.0), "change at {change:.1} s, name at {at:?}");
     }
 }
