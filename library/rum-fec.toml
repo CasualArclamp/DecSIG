@@ -7,3 +7,4 @@ shift_hz = [400.0]
 users = "Romanian diplomatic service"
 description = "One-way teleprinter link with an unusual speed."
 wiki = "https://www.sigidwiki.com/wiki/RUM-FEC"
+inactive = true

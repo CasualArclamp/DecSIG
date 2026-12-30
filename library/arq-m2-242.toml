@@ -7,3 +7,4 @@ shift_hz = [400.0]
 users = "Public telegram and telex links"
 description = "Two telex channels in time slots, with ITA3 (CCIR 242)."
 wiki = "https://www.sigidwiki.com/wiki/ARQ-M2-242"
+inactive = true

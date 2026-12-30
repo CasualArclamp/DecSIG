@@ -279,7 +279,23 @@ fn find(x: &[C32], baud: f64, mode: &'static str) -> Option<Found> {
     } else {
         3
     };
-    let b = run(Some(1 << bits));
+    let mut b = run(Some(1 << bits));
+    // After the end of the signal, the known symbols do not agree. Remove that part: it can
+    // be noise or a different signal.
+    let known: Vec<f32> = b
+        .chunks_exact(FRAME)
+        .map(|f| f.iter().filter(|v| !v.2).map(|v| v.1.re.clamp(-2.0, 2.0)).sum::<f32>() / f.iter().filter(|v| !v.2).count() as f32)
+        .collect();
+    let mut order = known.clone();
+    order.sort_unstable_by(f32::total_cmp);
+    let usual = order[order.len() * 4 / 5];
+    if let Some(last) = (0..known.len()).rev().find(|&k| {
+        // Two frames together, so that one weak frame is not the end.
+        let v = &known[k.saturating_sub(1)..=k];
+        known[k] > 0.4 * usual && v.iter().sum::<f32>() > 0.8 * usual * v.len() as f32 / 2.0
+    }) {
+        b.truncate((last + 1) * FRAME);
+    }
     let probes: Vec<C32> = b.iter().filter(|v| !v.2).map(|v| v.1).collect();
     let noise = probes.iter().map(|v| (v - C32::ONE).norm_sqr()).sum::<f32>() / probes.len() as f32;
     let at = |k: usize| (start + 2 * k) as f64 / (2.0 * baud);

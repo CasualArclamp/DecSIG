@@ -7,3 +7,4 @@ frame_ms = 66.66
 users = "NATO"
 description = "The robust 75 bit/s form of MIL-STD-188-110 serial. It sends spread sequences and no probes."
 wiki = "https://www.sigidwiki.com/wiki/STANAG_4415"
+inactive = true

@@ -54,6 +54,7 @@ impl Show {
     }
 }
 
+use crate::history::History;
 use crate::look::PANEL;
 
 /// The window with the receivers that let apps connect.
@@ -230,6 +231,8 @@ pub struct App {
     keep: usize,
     clock: f64,
     text: String,
+    history: History,
+    show_history: bool,
     bits: VecDeque<u8>,
     /// Bits after the error correction.
     data: VecDeque<u8>,
@@ -247,6 +250,7 @@ pub struct App {
     kiwi: String,
     kiwi_khz: String,
     kiwi_open: bool,
+    about: bool,
     card_open: bool,
     cards: Vec<String>,
     card: String,
@@ -296,6 +300,9 @@ impl App {
             kiwi: String::new(),
             kiwi_khz: "8453".into(),
             kiwi_open: false,
+            about: false,
+            history: History::new(shot.is_none()),
+            show_history: false,
             card_open: false,
             cards: vec![],
             card: String::new(),
@@ -321,13 +328,36 @@ impl App {
             Source::Card { name, .. } => name.clone(),
         };
         self.live = None;
+        self.history.source(matches!(s, Source::File { .. }));
         self.live = Some(Live::start(s, 1.0));
         self.waterfall.clear();
         (self.report, self.view, self.khz, self.rate, self.clock) = (None, None, None, 0.0, 0.0);
         self.clear();
     }
 
+    /// Stop the source. The last views and the text stay.
+    fn stop(&mut self) {
+        self.live = None;
+        self.history.finish();
+        (self.status, self.failed) = ("stopped".into(), false);
+    }
+
+    /// The mode, the frequency and the source, for the history.
+    fn about_signal(&self) -> String {
+        let r = self.report.as_ref();
+        let mode = r.and_then(|r| r.found.as_ref()).and_then(|f| decsig_engine::library::entry(f.mode)).map_or("Unknown", |e| &e.name);
+        let c = self.shown_centre();
+        let f = self.khz.map_or(format!("{c:.0} Hz"), |k| format!("{:.3} kHz", k + c / 1000.0));
+        format!("{mode}  {f}  {}", self.name)
+    }
+
+    fn log(&mut self, text: &str, t: f64) {
+        let about = self.about_signal();
+        self.history.add(text, &about, t);
+    }
+
     fn clear(&mut self) {
+        self.history.finish();
         self.wait.clear();
         self.dots.clear();
         self.text.clear();
@@ -376,8 +406,12 @@ impl App {
 
     fn item(&mut self, i: Item) {
         match i.out {
-            Out::Text(t) => self.text += &t,
+            Out::Text(t) => {
+                self.log(&t, i.t);
+                self.text += &t;
+            }
             Out::Line(l) => {
+                self.log(&format!("{l}\n"), i.t);
                 self.text += &format!("{:6.1}  {l}\n", i.t);
             }
             Out::Bits(b) => {
@@ -419,6 +453,45 @@ impl App {
         (self.kiwi_open, self.kiwis.shown) = (true, true);
         self.kiwis.load();
         self
+    }
+
+    pub fn history(mut self) -> Self {
+        self.show_history = true;
+        self
+    }
+
+    /// Open the About window.
+    pub fn about(mut self) -> Self {
+        self.about = true;
+        self
+    }
+
+    fn about_window(&mut self, ctx: &egui::Context) {
+        let frame = egui::Frame::new().fill(PANEL).stroke(egui::Stroke::new(1.0, LINE)).inner_margin(12.0);
+        egui::Window::new("About DecSIG")
+            .open(&mut self.about)
+            .frame(frame)
+            .resizable(false)
+            .collapsible(false)
+            .default_pos([420.0, 160.0])
+            .show(ctx, |ui| {
+                ui.set_width(420.0);
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("DecSIG").color(APP).size(18.0).strong());
+                    ui.label(RichText::new(env!("CARGO_PKG_VERSION")).color(DIM));
+                });
+                ui.label("Identifies HF signals and decodes them.");
+                ui.label(RichText::new("Made by CasualArclamp. Licence: GPL-3.0-or-later.").color(DIM));
+                for (head, text, link) in [
+                    ("GITHUB", "github.com/CasualArclamp", "https://github.com/CasualArclamp"),
+                    ("DONATE", "paypal.me/Arclamp", "https://www.paypal.me/Arclamp"),
+                    ("SIGNAL DATA", "Signal Identification Wiki", "https://www.sigidwiki.com"),
+                ] {
+                    ui.add_space(8.0);
+                    ui.label(RichText::new(head).color(HEAD).strong());
+                    ui.hyperlink_to(text, link).on_hover_text(link);
+                }
+            });
     }
 
     fn header(&mut self, ui: &mut Ui) {
@@ -475,6 +548,10 @@ impl App {
                     self.kiwis.shown = !self.kiwis.shown;
                 }
             }
+            let hint = "Stop the file, the sound card or the KiwiSDR. The last views stay.";
+            if self.live.is_some() && ui.button(RichText::new("Stop").color(BAD)).on_hover_text(hint).clicked() {
+                self.stop();
+            }
             if let Some(l) = &self.live {
                 let t = l.tune();
                 let c = self.shown_centre();
@@ -485,6 +562,9 @@ impl App {
                 }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.selectable_label(self.about, "About").clicked() {
+                    self.about = !self.about;
+                }
                 let c = if self.failed { BAD } else { DIM };
                 let text = if self.name.is_empty() { self.status.clone() } else { format!("{}: {}", self.name, self.status) };
                 ui.add(egui::Label::new(RichText::new(&text).color(c)).truncate()).on_hover_text(text);
@@ -830,6 +910,9 @@ impl App {
         };
         ui.label(RichText::new(&e.description).color(TEXT).size(11.0));
         ui.label(RichText::new(format!("Users: {}", e.users)).color(DIM).size(11.0));
+        if e.inactive {
+            ui.label(RichText::new("Inactive, per the wiki").color(DIM).size(11.0));
+        }
         ui.label(RichText::new(format!("{}, {:.0} Hz", e.modulation, e.width_hz)).color(DIM).size(11.0));
         ui.hyperlink_to(RichText::new("Signal Identification Wiki").size(11.0), &e.wiki);
     }
@@ -851,6 +934,9 @@ impl App {
                 }
             });
             copy = ui.small_button("Copy").clicked();
+            if ui.selectable_label(self.show_history, "History").on_hover_text("All decoded messages").clicked() {
+                self.show_history = !self.show_history;
+            }
         });
         self.show = show;
         let corrected = !self.data.is_empty();
@@ -860,6 +946,13 @@ impl App {
         let read = raw || show != Show::Decoder;
         if read {
             self.reader.look(bits, show);
+            if raw && matches!(show, Show::Decoder | Show::Auto) {
+                let about = self.about_signal();
+                self.history.set(&self.reader.text, &about);
+            }
+        }
+        if self.show_history {
+            return self.history_list(ui, copy);
         }
         let mut note = String::new();
         if read && bits.is_empty() {
@@ -887,6 +980,42 @@ impl App {
         }
         egui::ScrollArea::vertical().stick_to_bottom(true).auto_shrink(false).show(ui, |ui| {
             ui.add(egui::Label::new(RichText::new(&text[from..]).color(TEXT).size(11.0)).wrap());
+        });
+    }
+
+    fn history_list(&mut self, ui: &mut Ui, copy: bool) {
+        let h = &mut self.history;
+        if copy {
+            ui.ctx().copy_text(h.text());
+        }
+        ui.horizontal(|ui| {
+            let n = h.list.len() + usize::from(h.now.is_some());
+            ui.label(RichText::new(format!("{n} messages")).color(DIM).size(11.0));
+            if let Some(f) = h.path().and_then(|f| f.parent())
+                && ui.small_button("Open folder").on_hover_text(f.display().to_string()).clicked()
+                && std::fs::create_dir_all(f).is_ok()
+            {
+                let program = if cfg!(windows) { "explorer" } else { "xdg-open" };
+                let _ = std::process::Command::new(program).arg(f).spawn();
+            }
+            if ui.small_button("Clear list").on_hover_text("The file keeps its messages").clicked() {
+                h.list.clear();
+            }
+        });
+        if !h.note.is_empty() {
+            ui.label(RichText::new(&h.note).color(BAD).size(11.0));
+        }
+        egui::ScrollArea::vertical().stick_to_bottom(true).auto_shrink(false).show(ui, |ui| {
+            for m in h.list.iter().chain(&h.now) {
+                ui.label(RichText::new(&m.head).color(GOOD).size(11.0));
+                // The window draws only the end of a long message.
+                let mut from = m.text.len().saturating_sub(4000);
+                while !m.text.is_char_boundary(from) {
+                    from += 1;
+                }
+                ui.add(egui::Label::new(RichText::new(m.text[from..].trim()).color(TEXT).size(11.0)).wrap());
+                ui.add_space(5.0);
+            }
         });
     }
 
@@ -971,6 +1100,9 @@ impl eframe::App for App {
             self.frames.pop_front();
         }
         let rows = self.take(dt.min(0.25));
+        if self.about {
+            self.about_window(&ctx);
+        }
         if self.kiwis.shown {
             let khz = self.kiwi_khz.trim().parse().ok();
             if let Some(address) = self.kiwis.show(&ctx, khz) {

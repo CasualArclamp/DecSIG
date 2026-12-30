@@ -40,7 +40,7 @@ fn starts(bits: &[u8]) -> Vec<usize> {
         }
         if mail(i, w) {
             out.push(i);
-        } else if wrong(w) <= 12 {
+        } else if wrong(w) <= 12 && w.iter().zip(&sync).filter(|(a, b)| a != b).count() <= 5 {
             out.push((i..(i + 9).min(bits.len() - 167)).min_by_key(|&k| wrong(&bits[k..k + 168])).unwrap_or(i));
         }
     }
@@ -153,6 +153,14 @@ mod tests {
         bits[n * 2 / 3] ^= 1;
         let (_, got) = read(&bits).unwrap();
         assert!(got.contains("A to B") && !got.contains("is correct"), "{got}");
+    }
+
+    /// Zeros next to random bits look like the empty part of a packet.
+    #[test]
+    fn zeros_are_not_a_packet() {
+        let mut r = decsig_dsp::Rng::new(9);
+        let bits: Vec<u8> = (0..60_000).map(|i| if i % 400 < 150 { 0 } else { r.bit() }).collect();
+        assert_eq!(read(&bits), None);
     }
 
     #[test]

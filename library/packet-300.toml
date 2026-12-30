@@ -1,0 +1,9 @@
+name = "Packet radio, 300 Bd"
+group = "Amateur"
+modulation = "FSK"
+width_hz = 500
+baud = [300.0]
+shift_hz = [200.0]
+users = "Radio amateurs"
+description = "AX.25 frames with callsigns and a check sum, on the HF bands."
+wiki = "https://www.sigidwiki.com/wiki/PACKET"

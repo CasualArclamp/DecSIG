@@ -4,6 +4,7 @@
 
 pub mod ale;
 pub mod ale3g;
+pub mod arq;
 pub mod burst;
 pub mod cis;
 pub mod codes;
@@ -18,6 +19,7 @@ pub mod hfdl;
 pub mod link11;
 pub mod m110a;
 pub mod packet;
+pub mod packet_radio;
 pub mod parallel;
 pub mod psk31;
 pub mod rls;
@@ -137,6 +139,12 @@ pub fn all() -> &'static [Mode] {
         Mode { id: "arq-n", width: 600.0, seconds: 8.0, generate: telex::arq_n, test: telex::test_arq_n },
         Mode { id: "arq-e", width: 600.0, seconds: 8.0, generate: telex::arq_e, test: telex::test_arq_e },
         Mode { id: "fsk-async", width: 800.0, seconds: 8.0, generate: telex::fsk_async, test: telex::test_async },
+        Mode { id: "sitor-a", width: 350.0, seconds: 8.0, generate: arq::sitor_a, test: arq::test_sitor_a },
+        Mode { id: "arq6-90", width: 700.0, seconds: 6.0, generate: arq::arq6_90, test: arq::test_arq6_90 },
+        Mode { id: "arq6-98", width: 700.0, seconds: 6.0, generate: arq::arq6_98, test: arq::test_arq6_98 },
+        Mode { id: "swed-arq", width: 600.0, seconds: 8.0, generate: arq::swed, test: arq::test_swed },
+        Mode { id: "packet-300", width: 500.0, seconds: 5.0, generate: packet_radio::generate_300, test: packet_radio::test_300 },
+        Mode { id: "packet-1200", width: 2600.0, seconds: 3.0, generate: packet_radio::generate_1200, test: packet_radio::test_1200 },
     ];
     M
 }

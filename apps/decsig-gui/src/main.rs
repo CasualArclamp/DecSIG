@@ -5,6 +5,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod app;
+mod history;
 mod look;
 mod views;
 
@@ -35,6 +36,8 @@ fn main() -> eframe::Result {
         let (w, h) = v.split_once(',')?;
         Some([w.parse().ok()?, h.parse().ok()?])
     });
+    let history = a.iter().any(|v| v == "--history");
+    let about = a.iter().any(|v| v == "--about");
     let list = a.iter().any(|v| v == "--receivers");
     let kind = if a.iter().any(|v| v == "--iq") {
         Kind::Iq
@@ -62,6 +65,8 @@ fn main() -> eframe::Result {
         options,
         Box::new(move |cc| {
             let app = app::App::new(cc, source, shot.map(|s| (s.into(), after)), show);
+            let app = if history { app.history() } else { app };
+            let app = if about { app.about() } else { app };
             Ok(Box::new(if list { app.receivers() } else { app }))
         }),
     )

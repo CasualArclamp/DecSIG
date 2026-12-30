@@ -1,0 +1,10 @@
+name = "SWED-ARQ"
+group = "Military and diplomatic"
+modulation = "FSK"
+width_hz = 600
+baud = [100.0]
+shift_hz = [400.0]
+users = "Swedish diplomatic service"
+description = "Blocks of 3, 9 or 22 characters, each with an answer. The block size follows the link quality."
+wiki = "https://www.sigidwiki.com/wiki/SWED-ARQ"
+inactive = true

@@ -7,3 +7,4 @@ shift_hz = [400.0, 850.0]
 users = "Diplomatic services and news agencies"
 description = "One-way teleprinter link with a convolutional code."
 wiki = "https://www.sigidwiki.com/wiki/FEC-A"
+inactive = true

@@ -383,7 +383,7 @@ struct Lock {
 fn pause(mode: &str) -> f64 {
     match mode {
         "ft8" => 16.0,
-        "cw" | "dsc" | "hfdl" => 5.0,
+        "cw" | "dsc" | "hfdl" | "packet-300" | "packet-1200" => 5.0,
         "ale-2g" | "ale-3g" => 2.5,
         _ => 2.0,
     }

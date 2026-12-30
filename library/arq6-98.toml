@@ -1,0 +1,11 @@
+name = "ARQ6-98"
+group = "Military and diplomatic"
+modulation = "FSK"
+width_hz = 700
+baud = [200.0]
+shift_hz = [190.0, 400.0]
+frame_ms = 490.0
+users = "Diplomatic services"
+description = "Blocks of 6 characters and an answer in each cycle of 490 ms."
+wiki = "https://www.sigidwiki.com/wiki/ARQ6-98"
+inactive = true

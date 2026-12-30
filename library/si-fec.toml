@@ -7,3 +7,4 @@ shift_hz = [400.0]
 users = "Diplomatic services"
 description = "One-way teleprinter link with ITA3. Each character has an inverted repeat 15 places later."
 wiki = "https://www.sigidwiki.com/wiki/SI-FEC"
+inactive = true

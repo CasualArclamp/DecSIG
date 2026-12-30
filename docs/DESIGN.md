@@ -129,6 +129,8 @@ The network only sorts the candidates. It cannot give a name.
 - Input: a spectrogram, the autocorrelation and the measured values (draft).
 - Output: a score for each mode, and a score for "none of these".
 - Training: generated signals through the QSB channels, and real clips.
+- Signals that the wiki lists as inactive are not in the training set. These library
+  entries have `inactive = true`. Their matched tests and decoders stay.
 - A recording is in the training set or in the test set, never in both.
 - The weights file states which data made it.
 
