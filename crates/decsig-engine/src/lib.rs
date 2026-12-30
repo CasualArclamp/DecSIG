@@ -2,6 +2,7 @@
 //! The DecSIG engine: measure a channel, name it, decode it.
 
 pub mod identify;
+pub mod kiwis;
 pub mod library;
 pub mod live;
 pub mod measure;

@@ -5,5 +5,5 @@ width_hz = 2750
 baud = [2400.0]
 frame_ms = 66.66
 users = "Military"
-description = "A modem signal in bursts, with a preamble of 200 ms blocks."
+description = "A single-tone modem for data and text, 150 to 4800 bit/s. A preamble of 200 ms blocks starts each signal."
 wiki = "https://www.sigidwiki.com/wiki/MIL-STD-188-110_Serial"

@@ -9,11 +9,9 @@ index, out = sys.argv[1:3]
 os.makedirs(out, exist_ok=True)
 files = json.load(open(index, encoding="utf8"))
 audio = lambda f: bool(re.search(r"\.(mp3|ogg|wav|flac)$", f["file"], re.I))
-# The ten modes of milestone 1 come first.
-first = {"STANAG 4285", "High Frequency Data Link (HFDL)", "GMDSS Digital Selective Calling", "SITOR-B",
-         "Automatic Link Establishment (2G ALE)", "WEFAX", "FT8", "Radio Teletype (RTTY)",
-         "Phase Shift Keying (PSK)", "Morse Code (CW)"}
-files.sort(key=lambda f: (not audio(f), not first & set(f["pages"]), f["file"]))
+# The modes of the current milestone come first.
+first = re.compile(r"188-110|110-342|STANAG|Link-11|3G ALE|CIS|Chinese|Iranian Navy|PACTOR")
+files.sort(key=lambda f: (not audio(f), not any(first.search(p) for p in f["pages"]), f["file"]))
 fails = 0
 for n, f in enumerate(files, 1):
     u = urllib.parse.urlparse(f["url"])

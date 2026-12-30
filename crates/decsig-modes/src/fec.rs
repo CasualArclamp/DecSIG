@@ -36,9 +36,46 @@ pub fn conv_encode(bits: &[u8]) -> Vec<u8> {
 /// Soft Viterbi decoder for [`conv_encode`]. A positive value is a likely 1.
 /// Gives the bits and the share of the soft weight that agrees with them (0.5 to 1).
 pub fn viterbi(soft: &[f32]) -> (Vec<u8>, f32) {
-    let n = soft.len() / 2;
     let mut m = [-1e9f32; 64];
     m[0] = 0.0;
+    decode(soft, m)
+}
+
+/// The same for bits from the middle of a message: the first state is not known.
+pub fn viterbi_open(soft: &[f32]) -> (Vec<u8>, f32) {
+    decode(soft, [0.0; 64])
+}
+
+/// The same for a block that ends in the state in which it starts.
+pub fn viterbi_ring(soft: &[f32]) -> (Vec<u8>, f32) {
+    let wrap = 192.min(soft.len());
+    let long: Vec<f32> = soft[soft.len() - wrap..].iter().chain(soft).chain(&soft[..wrap]).copied().collect();
+    let (b, agree) = viterbi_open(&long);
+    (b[wrap / 2..][..soft.len() / 2].to_vec(), agree)
+}
+
+/// How strongly the bits follow the parity rule of the code: about 0 for other bits.
+/// The value is in standard deviations of random bits.
+pub fn parity(code: &[f32]) -> f32 {
+    let n = code.len() / 2;
+    if n < 40 {
+        return 0.0;
+    }
+    let mut sum = 0.0;
+    for k in 6..n {
+        let mut good = true;
+        // A code word times the other polynomial gives the same sum.
+        for i in 0..7 {
+            good ^= POLY[1] >> i & 1 == 1 && code[2 * (k - i)] > 0.0;
+            good ^= POLY[0] >> i & 1 == 1 && code[2 * (k - i) + 1] > 0.0;
+        }
+        sum += if good { 1.0 } else { -1.0 };
+    }
+    sum / ((n - 6) as f32).sqrt()
+}
+
+fn decode(soft: &[f32], mut m: [f32; 64]) -> (Vec<u8>, f32) {
+    let n = soft.len() / 2;
     let mut from = vec![[0u8; 64]; n];
     let outs: Vec<[[u8; 2]; 2]> = (0..64).map(|s| [out(s, 0), out(s, 1)]).collect();
     for (k, f) in from.iter_mut().enumerate() {

@@ -4,6 +4,7 @@
 use crate::look::{APP, AXIS, BAD, BAR, DIM, GOOD, HEAD, LINE, SELECT, TEXT, WARN, WELL, font};
 use crate::views::{Dots, Graph, Mark, Picture, Waterfall, snap};
 use decsig_dsp::file::Kind;
+use decsig_engine::kiwis::{self, Receiver};
 use decsig_engine::live::{Live, Source, Tune};
 use decsig_engine::measure::{ACF_MS, BAUD_MAX};
 use decsig_engine::{Report, State};
@@ -13,7 +14,7 @@ use eframe::egui::{self, Align2, Color32, ColorImage, Pos2, Rect, RichText, Sens
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::mpsc::{self, Receiver, SyncSender};
+use std::sync::mpsc::{self, SyncSender};
 
 /// Seconds between the reception of a symbol and its dot. The analyser needs this time.
 const LAG: f64 = 2.6;
@@ -52,12 +53,86 @@ impl Show {
     }
 }
 
+use crate::look::PANEL;
+
+/// The window with the receivers that let apps connect.
+#[derive(Default)]
+struct Kiwis {
+    shown: bool,
+    list: Vec<Receiver>,
+    find: String,
+    note: String,
+    job: Option<Job>,
+}
+
+type Job = mpsc::Receiver<Result<Vec<Receiver>, String>>;
+
+impl Kiwis {
+    fn load(&mut self) {
+        let (tell, job) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tell.send(kiwis::download());
+        });
+        self.job = Some(job);
+        self.note = "Getting the list".into();
+    }
+
+    /// Gives the address of the receiver that the user selects.
+    fn show(&mut self, ctx: &egui::Context, khz: Option<f64>) -> Option<String> {
+        if let Some(r) = self.job.as_ref().and_then(|j| j.try_recv().ok()) {
+            self.job = None;
+            match r {
+                Ok(l) => {
+                    self.note = format!("{} receivers permit apps", l.len());
+                    self.list = l;
+                }
+                Err(e) => self.note = e,
+            }
+        }
+        let mut pick = None;
+        let mut shown = self.shown;
+        let frame = egui::Frame::new().fill(PANEL).stroke(egui::Stroke::new(1.0, LINE)).inner_margin(8.0);
+        egui::Window::new("KiwiSDR receivers").open(&mut shown).frame(frame).default_pos([200.0, 40.0]).default_size([640.0, 420.0]).show(
+            ctx,
+            |ui| {
+                ui.horizontal(|ui| {
+                    ui.add(egui::TextEdit::singleline(&mut self.find).hint_text("Find a place or a name").desired_width(220.0));
+                    if ui.add_enabled(self.job.is_none(), egui::Button::new("Update")).clicked() {
+                        self.load();
+                    }
+                    ui.label(RichText::new(&self.note).color(DIM));
+                });
+                let find = self.find.trim().to_lowercase();
+                let rows: Vec<&Receiver> = self
+                    .list
+                    .iter()
+                    .filter(|r| khz.is_none_or(|k| r.covers(k)))
+                    .filter(|r| find.is_empty() || r.location.to_lowercase().contains(&find) || r.name.to_lowercase().contains(&find))
+                    .collect();
+                egui::ScrollArea::vertical().auto_shrink(false).show_rows(ui, 18.0, rows.len(), |ui, range| {
+                    for r in &rows[range] {
+                        let snr = r.snr.map_or("     ".into(), |s| format!("{s:2} dB"));
+                        let line = format!("{snr}  {}/{} free  {}  {}", r.free, r.channels, r.location.trim(), r.name.trim());
+                        let color = if r.free > 0 { TEXT } else { DIM };
+                        let l = egui::Button::new(RichText::new(line).color(color).size(12.0)).frame(false).truncate();
+                        if ui.add_enabled(r.free > 0, l).on_hover_text(&r.address).clicked() {
+                            pick = Some(r.address.clone());
+                        }
+                    }
+                });
+            },
+        );
+        self.shown = shown;
+        pick
+    }
+}
+
 type Question = (u64, Vec<u8>, Show);
 
 /// Reads the bits on its own thread: a search takes longer than one frame.
 struct Reader {
     ask: SyncSender<Question>,
-    answer: Receiver<(u64, String, String)>,
+    answer: mpsc::Receiver<(u64, String, String)>,
     /// The bits and the choice of the last question.
     asked: Option<(usize, usize, Show)>,
     turn: u64,
@@ -159,6 +234,7 @@ pub struct App {
     kiwi: String,
     kiwi_khz: String,
     kiwi_open: bool,
+    kiwis: Kiwis,
     shot: Option<(PathBuf, f64)>,
     asked: bool,
     frames: VecDeque<f64>,
@@ -202,6 +278,7 @@ impl App {
             kiwi: String::new(),
             kiwi_khz: "8453".into(),
             kiwi_open: false,
+            kiwis: Kiwis::default(),
             shot,
             asked: false,
             frames: VecDeque::new(),
@@ -305,6 +382,13 @@ impl App {
         }
     }
 
+    /// Open the list of KiwiSDR receivers.
+    pub fn receivers(mut self) -> Self {
+        (self.kiwi_open, self.kiwis.shown) = (true, true);
+        self.kiwis.load();
+        self
+    }
+
     fn header(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
             ui.label(RichText::new("DecSIG").color(APP).size(15.0).strong());
@@ -317,6 +401,10 @@ impl App {
             }
             if ui.selectable_label(self.kiwi_open, "KiwiSDR").clicked() {
                 self.kiwi_open = !self.kiwi_open;
+                self.kiwis.shown = self.kiwi_open;
+                if self.kiwi_open && self.kiwis.list.is_empty() {
+                    self.kiwis.load();
+                }
             }
             if self.kiwi_open {
                 ui.add(egui::TextEdit::singleline(&mut self.kiwi).hint_text("host:port").desired_width(190.0));
@@ -324,6 +412,9 @@ impl App {
                 ui.label("kHz");
                 if let (true, Ok(khz)) = (ui.button("Connect").clicked() && !self.kiwi.trim().is_empty(), self.kiwi_khz.trim().parse()) {
                     self.open(Source::Kiwi { address: self.kiwi.trim().into(), khz });
+                }
+                if ui.selectable_label(self.kiwis.shown, "Receivers").clicked() {
+                    self.kiwis.shown = !self.kiwis.shown;
                 }
             }
             if let Some(l) = &self.live {
@@ -813,6 +904,16 @@ impl eframe::App for App {
             self.frames.pop_front();
         }
         let rows = self.take(dt.min(0.25));
+        if self.kiwis.shown {
+            let khz = self.kiwi_khz.trim().parse().ok();
+            if let Some(address) = self.kiwis.show(&ctx, khz) {
+                self.kiwi.clone_from(&address);
+                self.kiwis.shown = false;
+                if let Some(khz) = khz {
+                    self.open(Source::Kiwi { address, khz });
+                }
+            }
+        }
         egui::Panel::top("head")
             .frame(egui::Frame::new().fill(BAR).inner_margin(egui::Margin::symmetric(8, 5)))
             .show(ui, |ui| self.header(ui));

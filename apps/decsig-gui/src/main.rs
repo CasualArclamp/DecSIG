@@ -1,7 +1,7 @@
 // made by CasualArclamp
 //! The DecSIG window.
 //!
-//! decsig-gui [FILE] [--kiwi HOST:PORT --khz F] [--iq | --audio] [--shot FILE.png --after S] [--size W,H] [--code strings|ascii|ita2|...]
+//! decsig-gui [FILE] [--kiwi HOST:PORT --khz F] [--iq | --audio] [--shot FILE.png --after S] [--receivers] [--size W,H] [--code strings|ascii|ita2|...]
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod app;
@@ -32,6 +32,7 @@ fn main() -> eframe::Result {
         let (w, h) = v.split_once(',')?;
         Some([w.parse().ok()?, h.parse().ok()?])
     });
+    let list = a.iter().any(|v| v == "--receivers");
     let kind = if a.iter().any(|v| v == "--iq") {
         Kind::Iq
     } else if a.iter().any(|v| v == "--audio") {
@@ -55,6 +56,9 @@ fn main() -> eframe::Result {
     eframe::run_native(
         "DecSIG",
         options,
-        Box::new(move |cc| Ok(Box::new(app::App::new(cc, source, shot.map(|s| (s.into(), after)), show)))),
+        Box::new(move |cc| {
+            let app = app::App::new(cc, source, shot.map(|s| (s.into(), after)), show);
+            Ok(Box::new(if list { app.receivers() } else { app }))
+        }),
     )
 }
