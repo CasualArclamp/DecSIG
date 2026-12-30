@@ -162,13 +162,16 @@ pub fn test(x: &[C32]) -> Option<Found> {
             if inside < 6.0 * beside || r.between > 0.9 || seen.len() < 5 || most * 2 > r.items.len() {
                 continue;
             }
+            // Random bits give mostly the shortest codes. In real text they are about 65 %.
+            let all: usize = seen.values().sum();
+            let short: usize = [" ", "e", "t", "o", "a", "i", "n", "s", "\n"].iter().filter_map(|c| seen.get(*c)).sum();
             let ok = r.quality > 0.80 && r.good >= 6 && share > 0.88;
             // Random phases have a mean of 2/π = 0.64.
             let q = ((r.quality - 0.64) / 0.36).max(0.0);
             if ok && best.as_ref().is_none_or(|b| q > b.quality) {
                 best = Some(Found {
                     mode: "psk31",
-                    proved: r.quality > 0.85 && r.good >= 12 && share > 0.94,
+                    proved: r.quality > 0.85 && r.good >= 12 && share > 0.94 && short * 100 < all * 78,
                     quality: q,
                     why: format!("{} of {} varicode characters are valid", r.good, r.good + r.bad),
                     offset_hz: f,

@@ -21,7 +21,7 @@ const HELP: &str = "decsig: name and decode HF signals
   decsig curve [MODE...] [--channel KEY] [--snr A,B,C] [--seconds S] [--runs N]
   decsig modes                     the modes and the channels
 
-CODE is strings (search for readable text), ascii7, ascii, ita1, ita2, mtk2,
+CODE is auto (find the correct format), strings (list readable text), ascii7, ascii, ita1, ita2, mtk2,
 ccir476, hex or binary.
 
 FILE is WAV, FLAC, MP3 or Ogg. The SNR is in 3 kHz.";
@@ -97,6 +97,12 @@ fn bits(f: &Found) -> Vec<u8> {
 }
 
 fn decode(b: &[u8], code: &str) -> Result<String, String> {
+    if code == "auto" {
+        return Ok(match codes::auto(b) {
+            Some(a) => format!("Auto: {}, from bit {}\n{}\n", a.format.label(), a.at, a.text),
+            None => format!("Auto: no format gives readable text in {} bits\n", b.len()),
+        });
+    }
     if code == "strings" {
         let h = codes::strings(b);
         let mut s = format!("Strings: {} in {} bits\n", h.len(), b.len());
@@ -208,7 +214,7 @@ fn command(mut a: Args) -> Result<(), String> {
             }
         }
         "bits" => {
-            let code = a.value("--code")?.unwrap_or("strings".into());
+            let code = a.value("--code")?.unwrap_or("auto".into());
             let file = a.0.first().ok_or("name a file")?;
             let t = std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
             let b: Vec<u8> = t.bytes().filter(|c| matches!(c, b'0' | b'1')).map(|c| c - b'0').collect();

@@ -47,15 +47,16 @@ impl Code {
             Code::Binary => 1,
         }
     }
-    /// The bits from one character to the next. More than `bits` = start and stop bits.
-    fn lengths(self) -> &'static [usize] {
+    /// The bits from one character to the next, and if there are start and stop bits.
+    fn lengths(self) -> &'static [(usize, bool)] {
         match self {
-            Code::Ita1 | Code::Ita2 | Code::Mtk2 => &[5, 7, 8],
-            Code::Ascii7 => &[7, 9, 10, 11],
-            Code::Ascii8 => &[8, 10, 11],
-            Code::Ccir476 => &[7],
-            Code::Hex => &[8],
-            Code::Binary => &[1],
+            Code::Ita1 | Code::Ita2 | Code::Mtk2 => &[(5, false), (7, true), (8, true)],
+            // 8 without a start bit is 7 bits and parity.
+            Code::Ascii7 => &[(7, false), (8, false), (9, true), (10, true), (11, true)],
+            Code::Ascii8 => &[(8, false), (10, true), (11, true)],
+            Code::Ccir476 => &[(7, false)],
+            Code::Hex => &[(8, false)],
+            Code::Binary => &[(1, false)],
         }
     }
 }
@@ -66,17 +67,25 @@ pub struct Format {
     pub code: Code,
     /// Bits from one character to the next.
     pub length: usize,
+    /// Each character has a start bit and a stop bit, and can follow a gap.
+    pub framed: bool,
     /// The first bit on the air is the lowest bit.
     pub low_first: bool,
     pub inverted: bool,
+    /// A change of the bit is a 1.
+    pub differential: bool,
 }
 
 impl Format {
     pub fn label(&self) -> String {
         let n = self.code.bits();
         let mut s = self.code.name().to_string();
-        if self.length > n {
-            s += &format!(", start + {}", if self.length - n == 2 { "stop".into() } else { format!("{} more", self.length - n - 1) });
+        let more = self.length - n - 2 * usize::from(self.framed);
+        if self.framed {
+            s += ", start + stop";
+        }
+        if more > 0 {
+            s += if self.framed { ", parity or second stop bit" } else { ", parity bit" };
         }
         if !self.low_first {
             s += ", high bit first";
@@ -84,15 +93,23 @@ impl Format {
         if self.inverted {
             s += ", inverted";
         }
+        if self.differential {
+            s += ", differential";
+        }
         s
     }
 
-    /// The code value at a place. `None` = the start or the stop bit is wrong.
+    /// No character starts here: the line is idle before the next start bit.
+    fn idle(&self, b: &[u8], at: usize) -> bool {
+        self.framed && b[at] ^ u8::from(self.inverted) == 1
+    }
+
+    /// The code value at a place. `None` = the stop bit is wrong.
     fn value(&self, b: &[u8], at: usize) -> Option<u8> {
         let v = u8::from(self.inverted);
         let n = self.code.bits();
-        let framed = self.length > n;
-        if framed && (b[at] ^ v == 1 || b[at + self.length - 1] ^ v == 0) {
+        let framed = self.framed;
+        if framed && b[at + self.length - 1] ^ v == 0 {
             return None;
         }
         let d = &b[at + usize::from(framed)..][..n];
@@ -174,6 +191,11 @@ fn character(code: Code, v: u8, s: &mut Shift) -> char {
 fn share(c: char, code: Code, figures: bool) -> f64 {
     const LETTERS: [f64; 26] =
         [8.2, 1.5, 2.8, 4.3, 12.7, 2.2, 2.0, 6.1, 7.0, 0.2, 0.8, 4.0, 2.4, 6.7, 7.5, 1.9, 0.1, 6.0, 6.3, 9.1, 2.8, 1.0, 2.4, 0.2, 2.0, 0.1];
+    // From А to Я.
+    const CYRILLIC: [f64; 32] = [
+        8.0, 1.6, 4.5, 1.7, 3.0, 8.5, 0.9, 1.7, 7.4, 1.2, 3.5, 4.4, 3.2, 6.7, 11.0, 2.8, 4.7, 5.5, 6.3, 2.6, 0.3, 1.0, 0.5, 1.4, 0.7, 0.4,
+        0.1, 1.9, 1.7, 0.3, 0.6, 2.0,
+    ];
     let ascii = matches!(code, Code::Ascii7 | Code::Ascii8);
     match c {
         ' ' => 0.16,
@@ -192,6 +214,7 @@ fn share(c: char, code: Code, figures: bool) -> f64 {
             }
         }
         '\u{fffd}' => 1e-4,
+        'А'..='Я' => CYRILLIC[(c as u32 - 'А' as u32) as usize] / 100.0 * 0.72,
         _ if c.is_ascii() => {
             if figures {
                 0.012
@@ -206,11 +229,19 @@ fn share(c: char, code: Code, figures: bool) -> f64 {
 /// Weight of evidence for text, in bits, for one character.
 fn weight(f: &Format, v: Option<u8>, last: Option<u8>, s: &mut Shift) -> (f64, char) {
     let Some(v) = v else { return (-4.0, '\u{fffd}') };
-    let was = s.figures;
+    let (was, before) = (s.figures, *s);
     let c = character(f.code, v, s);
-    let framed = if f.length > f.code.bits() { 2 } else { 0 };
-    let shift = c == '\0' && s.figures != was;
-    let p = if shift { 0.03 } else { share(c, f.code, was) };
+    let framed = if f.framed { 2 } else { 0 };
+    // A shift can start a string, so its weight is a little more than 0.
+    let shift = (s.figures, s.cyrillic) != (before.figures, before.cyrillic) || v == 0 && f.code == Code::Mtk2;
+    let p = if shift {
+        0.035
+    } else if v == 0 && f.code == Code::Ita2 {
+        // A blank: rare in ITA2, but the shift to Cyrillic in MTK-2.
+        0.002
+    } else {
+        share(c, f.code, was)
+    };
     let mut w = (p * 2f64.powi((f.code.bits() + framed) as i32)).log2().max(-6.0);
     // The same character again is idle, not text. Double letters lose only a little.
     if last == Some(v) {
@@ -227,8 +258,17 @@ fn push(out: &mut String, c: char) {
     }
 }
 
+/// A 1 for each change of the bit. The first bit has no value before it.
+fn changes(b: &[u8]) -> Vec<u8> {
+    let first = b.first().copied();
+    first.into_iter().chain(b.windows(2).map(|w| w[0] ^ w[1])).collect()
+}
+
 /// All characters from a place on.
 pub fn read(b: &[u8], f: Format, from: usize) -> String {
+    if f.differential {
+        return read(&changes(b), Format { differential: false, ..f }, from);
+    }
     let mut out = String::new();
     match f.code {
         Code::Binary => return b[from.min(b.len())..].iter().map(|v| char::from(b'0' + v)).collect(),
@@ -240,27 +280,37 @@ pub fn read(b: &[u8], f: Format, from: usize) -> String {
         }
         _ => {}
     }
-    let mut s = Shift::default();
-    for at in (from..(b.len() + 1).saturating_sub(f.length)).step_by(f.length) {
+    let (mut s, mut at) = (Shift::default(), from);
+    while at + f.length <= b.len() {
+        if f.idle(b, at) {
+            at += 1;
+            continue;
+        }
         push(&mut out, f.value(b, at).map_or('\u{fffd}', |v| character(f.code, v, &mut s)));
+        at += f.length;
     }
     out
 }
 
 fn formats(code: Code) -> impl Iterator<Item = Format> {
-    code.lengths().iter().flat_map(move |&length| {
+    code.lengths().iter().flat_map(move |&(length, framed)| {
         [(true, false), (true, true), (false, false), (false, true)].map(|(low_first, inverted)| Format {
             code,
             length,
+            framed,
             low_first,
             inverted,
+            differential: false,
         })
     })
 }
 
+/// The weight of a gap before a start bit.
+const GAP: f64 = -4.0;
+
 /// The best way to read bits with one code: the format and the first bit.
 pub fn fit(b: &[u8], code: Code) -> (Format, usize) {
-    let plain = Format { code, length: code.bits(), low_first: code != Code::Hex, inverted: false };
+    let plain = Format { code, length: code.bits(), framed: false, low_first: code != Code::Hex, inverted: false, differential: false };
     if matches!(code, Code::Hex | Code::Binary) {
         return (plain, 0);
     }
@@ -268,10 +318,18 @@ pub fn fit(b: &[u8], code: Code) -> (Format, usize) {
     for f in formats(code) {
         for from in 0..f.length.min(b.len()) {
             let (mut s, mut sum, mut last) = (Shift::default(), 0.0, None);
-            for at in (from..(b.len() + 1).saturating_sub(f.length)).step_by(f.length) {
+            let (mut at, mut gap) = (from, false);
+            while at + f.length <= b.len() {
+                if f.idle(b, at) {
+                    sum += if gap { 0.0 } else { GAP };
+                    gap = true;
+                    at += 1;
+                    continue;
+                }
                 let v = f.value(b, at);
                 sum += weight(&f, v, last, &mut s).0;
-                last = v;
+                (last, gap) = (v, false);
+                at += f.length;
             }
             // Weight for each bit of input: long and short characters compare fairly.
             if sum > best.0 {
@@ -298,8 +356,56 @@ pub struct Hit {
 /// The limit rises with the number of places, so that random bits give about one
 /// false string in 1000 searches.
 pub fn strings(b: &[u8]) -> Vec<Hit> {
-    const CODES: [Code; 5] = [Code::Ascii8, Code::Ascii7, Code::Ita2, Code::Ita1, Code::Ccir476];
-    let ways: usize = CODES.iter().map(|c| c.lengths().len() * 4).sum();
+    let changes = changes(b);
+    let (mut hits, more) = std::thread::scope(|s| {
+        let d = s.spawn(|| search(&changes));
+        (search(b), d.join().unwrap_or_default())
+    });
+    hits.extend(more.into_iter().map(|h| Hit { format: Format { differential: true, ..h.format }, ..h }));
+    hits.sort_by(|a, b| b.evidence.total_cmp(&a.evidence));
+    // One string for each place: the strongest reading.
+    let mut keep: Vec<Hit> = vec![];
+    for h in hits {
+        let over = |k: &Hit| (k.at + k.bits).min(h.at + h.bits).saturating_sub(k.at.max(h.at));
+        if keep.iter().all(|k| 3 * over(k) < h.bits.min(k.bits)) {
+            keep.push(h);
+        }
+    }
+    keep.sort_by_key(|h| h.at);
+    keep
+}
+
+/// The text of a signal with the format that the strings show.
+#[derive(Clone, Debug)]
+pub struct Auto {
+    pub format: Format,
+    pub at: usize,
+    pub strings: usize,
+    pub evidence: f64,
+    pub text: String,
+}
+
+/// Find the correct format and read all bits with it. `None` = no readable text.
+pub fn auto(b: &[u8]) -> Option<Auto> {
+    let hits = strings(b);
+    let sum = |f: Format| hits.iter().filter(|h| h.format == f).map(|h| h.evidence).sum::<f64>();
+    let format = hits.iter().map(|h| h.format).max_by(|a, b| sum(*a).total_cmp(&sum(*b)))?;
+    let mine: Vec<&Hit> = hits.iter().filter(|h| h.format == format).collect();
+    // Start and stop bits keep the place after a gap, so all bits up to the next string
+    // are read. Without them, only the strings are sure.
+    let part = |(i, h): (usize, &&Hit)| {
+        let end = mine.get(i + 1).map_or(b.len(), |n| n.at.max(h.at + h.bits)).min(b.len());
+        if format.framed { h.text.clone() + &readable(&read(&b[..end], format, h.at + h.bits)) } else { h.text.clone() }
+    };
+    let text = mine.iter().enumerate().map(part).collect::<Vec<_>>().join(if format.framed { "" } else { "\n" });
+    Some(Auto { format, at: mine[0].at, strings: mine.len(), evidence: sum(format), text })
+}
+
+const CODES: [Code; 6] = [Code::Ascii8, Code::Ascii7, Code::Ita2, Code::Ita1, Code::Ccir476, Code::Mtk2];
+
+fn search(b: &[u8]) -> Vec<Hit> {
+    // The search reads the bits and also their changes.
+    let ways: usize = 2 * CODES.iter().map(|c| c.lengths().len() * 4).sum::<usize>();
     let limit = ((b.len().max(100) * ways) as f64).log2() + 10.0;
     let mut hits: Vec<Hit> = vec![];
     for f in CODES.into_iter().flat_map(formats) {
@@ -308,10 +414,22 @@ pub fn strings(b: &[u8]) -> Vec<Hit> {
             let (mut s, mut last, mut sum) = (Shift::default(), None, 0.0);
             let (mut start, mut top, mut end) = (from, 0.0, from);
             let ends = (b.len() + 1).saturating_sub(f.length);
-            let mut at = from;
+            let (mut at, mut gap) = (from, false);
             while at < ends || top >= limit {
                 let done = at >= ends;
-                if !done {
+                let idle = !done && f.idle(b, at);
+                // Without text yet, a gap would move all start points to one place.
+                if idle && top < 12.0 {
+                    at += (f.length + from - at % f.length - 1) % f.length + 1;
+                    (s, last, sum, start, top, end) = (Shift::default(), None, 0.0, at, 0.0, at);
+                    gap = false;
+                    continue;
+                }
+                if idle {
+                    sum += if gap { 0.0 } else { GAP };
+                    gap = true;
+                } else if !done {
+                    gap = false;
                     let v = f.value(b, at);
                     sum += weight(&f, v, last, &mut s).0;
                     last = v;
@@ -328,26 +446,23 @@ pub fn strings(b: &[u8]) -> Vec<Hit> {
                         // Go on after the string.
                         at = end;
                     } else {
-                        at += f.length;
+                        at += if idle { 1 } else { f.length };
                     }
+                    gap = false;
                     (s, last, sum, start, top, end) = (Shift::default(), None, 0.0, at, 0.0, at);
                     continue;
                 }
-                at += f.length;
+                at += if idle { 1 } else { f.length };
             }
         }
     }
-    hits.sort_by(|a, b| b.evidence.total_cmp(&a.evidence));
-    // One string for each place: the strongest reading.
-    let mut keep: Vec<Hit> = vec![];
-    for h in hits {
-        let over = |k: &Hit| (k.at + k.bits).min(h.at + h.bits).saturating_sub(k.at.max(h.at));
-        if keep.iter().all(|k| 3 * over(k) < h.bits.min(k.bits)) {
-            keep.push(h);
-        }
-    }
-    keep.sort_by_key(|h| h.at);
-    keep
+    hits
+}
+
+/// The lines that are mostly readable. Others are noise or a jump in the signal.
+fn readable(t: &str) -> String {
+    let good = |l: &&str| l.chars().filter(|c| *c == '·').count() * 5 < l.chars().count();
+    t.split_inclusive('\n').filter(good).collect()
 }
 
 /// A short pattern that repeats is not a string.
@@ -364,6 +479,36 @@ mod tests {
 
     const TEXT: &str = "GALE WARNING NORTH SEA WIND NORTHWEST 8 TO 9 SEA STATE VERY ROUGH EXPECTED SOON";
 
+    const RUSSIAN: &str = "ШТОРМОВОЕ ПРЕДУПРЕЖДЕНИЕ В СЕВЕРНОМ МОРЕ ВЕТЕР СЕВЕРО ЗАПАДНЫЙ";
+
+    #[test]
+    fn auto_finds_the_format_with_gaps_and_differential_bits() {
+        let mut r = Rng::new(9);
+        for (length, framed, low_first, inverted, differential) in
+            [(10, true, true, false, false), (10, true, true, true, true), (8, false, false, false, true), (11, true, true, false, false)]
+        {
+            let f = Format { code: Code::Ascii8, length, framed, low_first, inverted, differential };
+            let mut b: Vec<u8> = (0..500).map(|_| r.bit()).collect();
+            for word in TEXT.to_lowercase().repeat(3).split_inclusive(' ') {
+                b.extend(bits(word, f));
+                if framed {
+                    // An operator types: a gap after each word.
+                    b.extend(vec![u8::from(!inverted); r.below(30)]);
+                }
+            }
+            if differential {
+                let mut last = 0;
+                b.iter_mut().for_each(|v| {
+                    last ^= *v;
+                    *v = last;
+                });
+            }
+            let a = auto(&b).expect("text");
+            assert_eq!(a.format, f, "{} {}", a.format.label(), a.text);
+            assert!(a.text.matches("north sea wind northwest 8 to 9").count() == 3, "{}", a.text);
+        }
+    }
+
     /// The bits of a text, start and stop bits when the length asks for them.
     fn bits(text: &str, f: Format) -> Vec<u8> {
         let n = f.code.bits();
@@ -373,6 +518,14 @@ mod tests {
                 // Letters only: a figure shift is also a space.
                 text.bytes().filter_map(|c| ITA1_L.iter().position(|v| *v == c)).map(|v| v as u8).collect()
             }
+            // Real traffic repeats the shift to Cyrillic after numbers and lines. With one
+            // shift only, ITA2 reads the same text in Latin letters almost as well.
+            Code::Mtk2 => text
+                .split_inclusive(' ')
+                .flat_map(|w| std::iter::once('\0').chain(w.chars()))
+                .filter_map(|c| MTK2.chars().position(|v| v == c))
+                .map(|v| v as u8)
+                .collect(),
             Code::Ccir476 => text.bytes().filter_map(|c| sitor::CODES.iter().find(|v| v.1 == c)).map(|v| v.0).collect(),
             _ => text.bytes().collect(),
         };
@@ -382,10 +535,10 @@ mod tests {
                 if !f.low_first {
                     d.reverse();
                 }
-                if f.length > n {
+                if f.framed {
                     d.insert(0, 0);
-                    d.resize(f.length, 1);
                 }
+                d.resize(f.length, 1);
                 d
             })
             .map(|b| b ^ u8::from(f.inverted))
@@ -395,13 +548,20 @@ mod tests {
     #[test]
     fn finds_a_string_in_random_bits_with_each_code() {
         let mut r = Rng::new(5);
-        for code in [Code::Ascii7, Code::Ascii8, Code::Ita1, Code::Ita2, Code::Ccir476] {
+        for code in CODES {
             for f in formats(code) {
                 let mut b: Vec<u8> = (0..3001).map(|_| r.bit()).collect();
-                b.extend(bits(TEXT, f));
+                let text = if code == Code::Mtk2 { RUSSIAN } else { TEXT };
+                b.extend(bits(text, f));
                 b.extend((0..2000).map(|_| r.bit()));
                 let h = strings(&b);
-                let ok = h.iter().any(|h| h.text.contains("WARNING NORTH SEA WIND NORTHWEST"));
+                let ok = h.iter().any(|h| {
+                    h.text.contains(if code == Code::Mtk2 {
+                        "СЕВЕРНОМ МОРЕ ВЕТЕР"
+                    } else {
+                        "WARNING NORTH SEA WIND NORTHWEST"
+                    })
+                });
                 assert!(ok, "{}: {h:?}", f.label());
             }
         }
@@ -422,7 +582,7 @@ mod tests {
 
     #[test]
     fn fit_finds_the_format() {
-        let f = Format { code: Code::Ita2, length: 7, low_first: true, inverted: true };
+        let f = Format { code: Code::Ita2, length: 7, framed: true, low_first: true, inverted: true, differential: false };
         let mut b = vec![1, 0, 1];
         b.extend(bits(&TEXT.repeat(3), f));
         let (g, at) = fit(&b, Code::Ita2);

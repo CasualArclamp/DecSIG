@@ -18,6 +18,9 @@ cargo run --release -p decsig-cli -- identify recording.mp3
 
 - Click a signal on the waterfall to select it. Drag to set the edges.
 - Turn the wheel on the waterfall to zoom.
+- Select a code in the DECODER panel to read raw bits: ASCII, ITA1, ITA2, MTK-2,
+  CCIR 476, hex or binary. "Auto" finds the correct code, start bit, bit order and
+  polarity. "Find strings" lists each readable string.
 - The dashed lines show where the frame and the baud of the named mode must be.
 
 ## Documents

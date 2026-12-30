@@ -148,7 +148,7 @@ states:
 
 STANAG 4285 sends 2400 symbols/s and repeats each 106.66 ms (wiki). Thus one
 frame is 2400 × 0.10666 = 256 symbols (derived). The preamble length of 80
-symbols is from memory. Check it against the STANAG before use.
+symbols was from memory. The real clips confirm it: see [RESULTS.md](RESULTS.md).
 
 - Es/N0 at -5 dB in 3 kHz = -5 + 10 log(3000 / 2400) = -4.0 dB (derived).
 - One preamble adds 10 log(80) = 19.0 dB. The result is 15.0 dB (derived).
@@ -172,7 +172,7 @@ then "proved" at the end of the transmission.
 
 | Mode | Modulation (wiki) | Output |
 |---|---|---|
-| STANAG 4285 (M1) | PSK, 2400 Bd | Bits and frames, text if clear |
+| STANAG 4285 (M1) | PSK, 2400 Bd | Error correction (BPSK, QPSK), text if clear |
 | MIL-STD-188-110 Serial | PSK, 2400 Bd | Bits and frames, text if clear |
 | MIL-STD-188-110 Appendix B 39-Tone | PSK, multi-carrier | Bits |
 | STANAG 4415 | PSK, 2750 Hz | Bits |
@@ -335,7 +335,9 @@ STANAG 4285 and WEFAX.
 ## 9. Open items
 
 - The notch. M1 has no notch.
-- STANAG 4285 error correction. M1 gives the bits before the error correction.
+- STANAG 4285 error correction for 8PSK. BPSK and QPSK have it.
+- STANAG 4529 error correction has one confirmed setting: 600 bit/s, short
+  interleaver.
 - A lower limit for CW, RTTY and WEFAX in fading. See [RESULTS.md](RESULTS.md).
 - An Airspy HF+ for a test of the new driver.
 - The modulation and frame data of VARA HF, PACTOR II and PACTOR III. The raw

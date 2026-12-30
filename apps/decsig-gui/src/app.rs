@@ -26,6 +26,8 @@ const MOST_BITS: usize = 60_000;
 pub enum Show {
     /// The output of the mode itself.
     Decoder,
+    /// All bits with the format that the search finds.
+    Auto,
     Strings,
     Code(Code),
 }
@@ -33,6 +35,7 @@ pub enum Show {
 impl Show {
     pub fn parse(s: &str) -> Option<Self> {
         match s {
+            "auto" => Some(Show::Auto),
             "strings" => Some(Show::Strings),
             s => Some(Show::Code(match s {
                 "ascii7" => Code::Ascii7,
@@ -73,7 +76,11 @@ impl Reader {
                         let (f, at) = codes::fit(&bits, c);
                         (f.label(), codes::read(&bits, f, at))
                     }
-                    _ => {
+                    Show::Decoder | Show::Auto => match codes::auto(&bits) {
+                        Some(a) => (format!("Auto: {}, from bit {}", a.format.label(), a.at), a.text),
+                        None => ("Auto: no format gives readable text".into(), String::new()),
+                    },
+                    Show::Strings => {
                         let h = codes::strings(&bits);
                         let lines: Vec<String> =
                             h.iter().map(|h| format!("bit {}  {}\n{}\n", h.at, h.format.label(), h.text.trim())).collect();
@@ -676,11 +683,12 @@ impl App {
             head(ui, "DECODER");
             let name = |s: Show| match s {
                 Show::Decoder => "Mode output",
+                Show::Auto => "Auto",
                 Show::Strings => "Find strings",
                 Show::Code(c) => c.name(),
             };
             egui::ComboBox::from_id_salt("code").selected_text(name(show)).height(300.0).show_ui(ui, |ui| {
-                for s in [Show::Decoder, Show::Strings].into_iter().chain(codes::ALL.map(|c| Show::Code(c.0))) {
+                for s in [Show::Decoder, Show::Auto, Show::Strings].into_iter().chain(codes::ALL.map(|c| Show::Code(c.0))) {
                     ui.selectable_value(&mut show, s, name(s));
                 }
             });
@@ -689,7 +697,7 @@ impl App {
         self.show = show;
         let corrected = !self.data.is_empty();
         let bits = if corrected { &self.data } else { &self.bits };
-        // With no text of its own, the mode output shows the strings.
+        // With no text of its own, the mode output is the same as Auto.
         let raw = self.text.is_empty() && !bits.is_empty();
         let read = raw || show != Show::Decoder;
         if read {
@@ -701,8 +709,8 @@ impl App {
         } else if read {
             let from = if corrected { "after error correction" } else { "raw bits, before error correction" };
             note = format!("{}\n{}", self.reader.note, from);
-            if show == Show::Decoder && self.reader.text.is_empty() && !self.reader.note.is_empty() {
-                note += "\nNo readable text: probably encrypted, idle or not corrected.";
+            if matches!(show, Show::Decoder | Show::Auto) && self.reader.text.is_empty() && !self.reader.note.is_empty() {
+                note += "\nProbably encrypted, idle or not corrected.";
             }
         } else if self.text.is_empty() {
             note = if self.rows.is_empty() { "No output yet" } else { "The picture is in the views at the left" }.into();

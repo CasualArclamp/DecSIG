@@ -46,6 +46,12 @@ pub struct View1 {
     pub status: String,
     pub failed: bool,
     pub ended: bool,
+    /// A file is at its end and waits for the last look before it starts again.
+    pub wait: bool,
+    /// The time of the last restart. A look does not go across it.
+    pub cut: f64,
+    /// The end of the last look.
+    pub looked: f64,
     pub rate: f64,
     /// The frequency of the source centre, when it is known.
     pub khz: Option<f64>,
@@ -240,7 +246,7 @@ fn run_file(s: &Shared, path: &std::path::Path, kind: Kind, again: bool, speed: 
         (v.rate, v.iq, v.status) = (r.rate, r.iq, "playing".into());
     }
     let mut p = Painter { next: r.rate / ROWS_PER_SECOND, hop: r.rate / ROWS_PER_SECOND };
-    let start = Instant::now();
+    let mut start = Instant::now();
     let (mut sent, mut at) = (0u64, 0);
     while !s.stop.load(Ordering::Relaxed) {
         let due = (start.elapsed().as_secs_f64() * speed * r.rate) as u64;
@@ -257,6 +263,18 @@ fn run_file(s: &Shared, path: &std::path::Path, kind: Kind, again: bool, speed: 
                     return Ok(());
                 }
                 at = 0;
+                n = 0;
+                let now = {
+                    let mut v = s.view.lock().unwrap();
+                    v.wait = true;
+                    v.now
+                };
+                while s.view.lock().unwrap().looked < now && !s.stop.load(Ordering::Relaxed) {
+                    std::thread::sleep(Duration::from_millis(8));
+                }
+                let mut v = s.view.lock().unwrap();
+                (v.wait, v.cut) = (false, now);
+                (start, sent) = (Instant::now(), 0);
             }
         }
         std::thread::sleep(Duration::from_millis(8));
@@ -311,14 +329,18 @@ fn analyse(s: &Shared) {
     let mut age = 0;
     while !s.stop.load(Ordering::Relaxed) {
         let (tune, new) = *s.tune.lock().unwrap();
-        let (now, rate, iq, ended) = {
+        let (now, rate, iq, ended, cut) = {
             let v = s.view.lock().unwrap();
-            (v.now, v.rate, v.iq, v.ended)
+            (v.now, v.rate, v.iq, v.ended || v.wait, v.cut)
         };
         let changed = new != turn;
-        if rate <= 0.0 || now < FIRST && !ended || (now - last < STEP && !changed && !(ended && now > last)) {
+        if rate <= 0.0 || now - cut < FIRST && !ended || (now - last < STEP && !changed && !(ended && now > last)) {
             if ended && (rate <= 0.0 || now < 1.0) {
-                return;
+                let mut v = s.view.lock().unwrap();
+                v.looked = now;
+                if v.ended {
+                    return;
+                }
             }
             std::thread::sleep(Duration::from_millis(15));
             continue;
@@ -335,7 +357,7 @@ fn analyse(s: &Shared) {
         let (x, t0) = {
             let m = s.memory.lock().unwrap();
             let (from, end) = (m.base as f64 / rate, (m.base + m.x.len() as u64) as f64 / rate);
-            let t0 = from.max((((end - WINDOW).min(from_last) / GRID).floor() * GRID).max(0.0));
+            let t0 = from.max(cut).max((((end - WINDOW).min(from_last) / GRID).floor() * GRID).max(0.0));
             let a = ((t0 * rate).round() as u64 - m.base) as usize;
             (m.x[a.min(m.x.len())..].to_vec(), t0)
         };
@@ -365,6 +387,7 @@ fn analyse(s: &Shared) {
         });
         age += 1;
         let mut r = quick.unwrap_or_else(|| identify(&y, &hints));
+        s.view.lock().unwrap().looked = now;
         if s.tune.lock().unwrap().1 != turn {
             continue;
         }
