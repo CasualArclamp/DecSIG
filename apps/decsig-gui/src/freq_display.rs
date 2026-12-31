@@ -102,9 +102,11 @@ mod tests {
                 screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, vec2(400.0, 60.0))),
                 ..Default::default()
             };
-            let _ = ctx.run_ui(input, |ui| {
+            let mut out = ctx.run_ui(input, |ui| {
                 super::show(ui, &mut hz, 10_000.0, 32e6, 8, 26.0);
             });
+            // Nothing draws the pictures of this test.
+            out.textures_delta.clear();
         }
         hz
     }
