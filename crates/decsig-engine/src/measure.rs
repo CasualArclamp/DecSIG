@@ -27,6 +27,15 @@ pub struct Measured {
 
 /// The strongest band of a spectrum: (first bin, last bin, floor).
 pub fn band(p: &[f32], bin_hz: f64) -> Option<(usize, usize, f32)> {
+    pick(p, bin_hz, None)
+}
+
+/// The strongest band that is 3 dB over the noise and has a part in `near` (bins).
+pub fn band_near(p: &[f32], bin_hz: f64, near: (usize, usize)) -> Option<(usize, usize, f32)> {
+    pick(p, bin_hz, Some(near))
+}
+
+fn pick(p: &[f32], bin_hz: f64, near: Option<(usize, usize)>) -> Option<(usize, usize, f32)> {
     let w = ((30.0 / bin_hz) as usize).max(1);
     let s: Vec<f32> = (0..p.len())
         .map(|i| {
@@ -43,7 +52,7 @@ pub fn band(p: &[f32], bin_hz: f64) -> Option<(usize, usize, f32)> {
     let k = live.len() / 5;
     let floor = *live.select_nth_unstable_by(k, |a, b| a.total_cmp(b)).1;
     // The noise is not flat: ask for 3 dB, or for less when nothing stands out.
-    let limit = (floor * 2.2).min(top * 0.5);
+    let limit = if near.is_some() { floor * 2.2 } else { (floor * 2.2).min(top * 0.5) };
     let gap = (150.0 / bin_hz) as usize;
     type Band = Option<(f32, usize, usize)>;
     let (mut best, mut now): (Band, Band) = (None, None);
@@ -53,7 +62,8 @@ pub fn band(p: &[f32], bin_hz: f64) -> Option<(usize, usize, f32)> {
                 Some((e, a, b)) if i - b <= gap => (e + v - floor.min(*v), a, i),
                 _ => (v - floor.min(*v), i, i),
             });
-            if best.is_none_or(|b| now.unwrap().0 > b.0) {
+            let (e, a, b) = now.unwrap();
+            if near.is_none_or(|(n0, n1)| a <= n1 && b >= n0) && best.is_none_or(|b| e > b.0) {
                 best = now;
             }
         }

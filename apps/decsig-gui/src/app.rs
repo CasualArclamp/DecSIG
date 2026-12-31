@@ -838,7 +838,8 @@ impl App {
             p.rect_filled(Rect::from_min_size(at, g.size()).expand2(vec2(4.0, 1.0)), 0.0, WELL);
             p.galley(at, g, col);
         }
-        title(&p, pic, "WATERFALL");
+        let name = self.khz.and_then(crate::bands::at).map_or(String::new(), |b| format!("  {}", b.names()[0]));
+        title(&p, pic, &format!("WATERFALL{name}"));
         if let Some(q) = hit.hover_pos() {
             ui.ctx().set_cursor_icon(match self.drag.map_or_else(|| part(q, self.band), |d| d.part) {
                 Part::Left | Part::Right => egui::CursorIcon::ResizeHorizontal,
@@ -1432,7 +1433,7 @@ impl eframe::App for App {
             ui.painter().rect_filled(cell(0, 3, 0), 0.0, PANEL);
             let mut top = cell(0, 3, 0);
             if self.radio.on && self.live.is_some() && !self.failed {
-                let (strip, rest) = top.split_top_bottom_at_y((top.top() + (top.height() * 0.36).clamp(72.0, 150.0)).round());
+                let (strip, rest) = top.split_top_bottom_at_y((top.top() + (top.height() * 0.40).clamp(85.0, 163.0)).round());
                 if let Some(hz) = self.radio.strip(ui, strip.with_max_y(strip.bottom() - gap), self.khz, self.rate) {
                     // The receiver gets it after a short pause, as from the frequency display.
                     (self.dial, self.dial_at) = (hz, Some(time));

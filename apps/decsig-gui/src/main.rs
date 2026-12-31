@@ -10,6 +10,7 @@
 static MEMORY: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 mod app;
+mod bands;
 mod freq_display;
 mod history;
 mod look;

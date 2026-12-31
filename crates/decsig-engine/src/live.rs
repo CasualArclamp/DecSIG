@@ -5,7 +5,7 @@
 
 use crate::card::{Card, Feed};
 use crate::identify::{AUDIO_CENTRES, BROADCAST, CHANNEL, Report, State, identify_in, identify_wide, is_wide, try_mode};
-use crate::measure::{band, measure};
+use crate::measure::{band, band_near, measure};
 use crate::monitor::Band;
 use decdrm_kiwi::{KiwiAddress, KiwiConfig, KiwiState, KiwiStream};
 use decsig_dsp::file::{Kind, read};
@@ -33,6 +33,9 @@ const QUIET: f64 = 1.2;
 /// the newest part when nothing is proved.
 const NEXT: f64 = 1.2;
 const NEWEST: f64 = 4.0;
+/// The part round the dial of a radio that Auto prefers, Hz. An upper sideband signal is above
+/// the dial.
+const NEAR: (f64, f64) = (-2500.0, 4000.0);
 /// A window starts at a multiple of this, so that fax lines keep their place.
 const GRID: f64 = 2.0;
 pub const ROWS_PER_SECOND: f64 = 30.0;
@@ -131,6 +134,8 @@ struct Memory {
 struct Shared {
     view: Mutex<View1>,
     memory: Mutex<Memory>,
+    /// Auto prefers the signal at the dial.
+    near: bool,
     tune: Mutex<(Tune, u64)>,
     /// A new frequency for the receiver, kHz.
     dial: Mutex<Option<f64>>,
@@ -155,6 +160,7 @@ impl Live {
         let shared = Arc::new(Shared {
             view: Mutex::new(View1 { status: "opening".into(), fresh: true, ..Default::default() }),
             memory: Mutex::new(Memory { x: vec![], base: 0 }),
+            near: matches!(source, Source::Radio { .. }),
             tune: Mutex::new((Tune { centre: 0.0, width: 8000.0, auto: true }, 0)),
             dial: Mutex::new(None),
             orders: Mutex::new(vec![]),
@@ -623,6 +629,22 @@ fn look_wide(x: &[C32], rate: f64, centre: f64, width: f64) -> Option<Look> {
     Some(Look { report, centre, width })
 }
 
+/// Auto for a radio: a signal at the dial is more important than a stronger one far from it.
+fn look_near(x: &[C32], rate: f64, wide: bool) -> Option<Look> {
+    let n = ((rate / 10.0) as usize).max(64);
+    let bin = rate / n as f64;
+    let at = |hz: f64| (hz / bin + (n / 2) as f64).clamp(0.0, (n - 1) as f64) as usize;
+    let found = band_near(&spec::psd(x, n), bin, (at(NEAR.0), at(NEAR.1)));
+    let centre = found.map_or((NEAR.0 + NEAR.1) / 2.0, |(a, b, _)| ((a + b) as f64 / 2.0 - (n / 2) as f64) * bin);
+    if found.is_some_and(|(a, b, _)| (b - a) as f64 * bin > 11_000.0) {
+        return None;
+    }
+    let width = if wide { BROADCAST } else { CHANNEL };
+    let l = Look { report: identify_in(&channel(x, rate, centre, width), &[0.0], None), centre, width };
+    // With no visible signal at the dial, only a proof counts.
+    (found.is_some() || l.report.state == State::Proved).then_some(l)
+}
+
 fn look(x: &[C32], rate: f64, iq: bool, tune: Tune, wide: bool, keep: Option<f64>) -> Look {
     // A signal that is wider than a channel, for example a trading link.
     if rate > 20_000.0 {
@@ -674,6 +696,10 @@ fn follows(r: &Report, old: &str) -> bool {
 fn analyse(s: &Shared) {
     let mut last = 0.0;
     let mut turn = 0u64;
+    let look = |x: &[C32], rate: f64, iq: bool, tune: Tune, wide: bool, keep: Option<f64>| {
+        let near = if s.near && tune.auto && keep.is_none() { look_near(x, rate, wide) } else { None };
+        near.unwrap_or_else(|| look(x, rate, iq, tune, wide, keep))
+    };
     let mut sent = Sent::default();
     let mut lock: Option<Lock> = None;
     // The signals before this time are at their end.
@@ -800,6 +826,15 @@ fn analyse(s: &Shared) {
                 if better {
                     name_only = true;
                     result = Some((other, now));
+                }
+            }
+            // A proved signal at the dial takes the box from one that is far from it.
+            let far = l.centre < NEAR.0 - CHANNEL / 2.0 || l.centre > NEAR.1 + CHANNEL / 2.0;
+            if s.near && tune.auto && far && !name_only {
+                let (x, t0) = part(newest);
+                if let Some(l) = look_near(&x, rate, false).filter(|l| l.report.state == State::Proved) {
+                    name_only = true;
+                    result = Some((l, t0));
                 }
             }
         } else if newest > from + 1.0 {
@@ -1036,6 +1071,28 @@ mod tests {
         }
         let _ = std::fs::remove_file(path);
         assert!(late > 5);
+    }
+
+    /// A burst at the dial wins over a stronger carrier that is far from it.
+    #[test]
+    fn a_radio_prefers_the_signal_at_the_dial() {
+        const RATE: f64 = 48_000.0;
+        let mut r = Rng::new(5);
+        let y = (decsig_modes::mode("stanag-4285").unwrap().generate)(&mut r, 4.0);
+        // 12 kHz to 48 kHz, 1.4 kHz above the dial. The filter counts in 12 kHz.
+        let up: Vec<C32> = y.iter().flat_map(|v| [*v * 4.0, C32::ZERO, C32::ZERO, C32::ZERO]).collect();
+        let up = decsig_dsp::lowpass(&up, 5000.0 / 4.0, 1000.0 / 4.0);
+        let turn = |hz: f64, k: usize| C32::from_polar(1.0, (std::f64::consts::TAU * (hz * k as f64 / RATE).fract()) as f32);
+        let mut make = |signal: f32| -> Vec<C32> {
+            up.iter().enumerate().map(|(k, v)| *v * turn(1400.0, k) * signal + turn(-9000.0, k) * 2.0 + r.gauss() * 0.3).collect()
+        };
+        let (with, without) = (make(1.0), make(0.0));
+        let l = look_near(&with, RATE, false).unwrap();
+        assert_eq!((l.report.state, l.report.top().unwrap().entry.id.as_str()), (State::Proved, "stanag-4285"));
+        // The carrier alone is not at the dial, thus the usual search takes it.
+        assert!(look_near(&without, RATE, false).is_none());
+        let auto = Tune { auto: true, centre: 0.0, width: 0.0 };
+        assert!((look(&without, RATE, true, auto, false, None).centre + 9000.0).abs() < 60.0);
     }
 
     /// A second signal gets its name soon after it starts.

@@ -2,6 +2,7 @@
 //! The SDR part of the window: the band strip and the radio panel.
 
 use crate::app::title;
+use crate::bands;
 use crate::look::{AXIS, BAD, DIM, FILL, GOOD, HEAD, TEXT, TRACE, WELL, font};
 use crate::views::{Picture, Waterfall, snap};
 use decsig_engine::live::radio::{Control, Kind, Model, Options, connected};
@@ -183,8 +184,9 @@ impl Radio {
 
     /// The band strip. Gives a new frequency, Hz.
     pub fn strip(&mut self, ui: &mut Ui, rect: Rect, khz: Option<f64>, rate: f64) -> Option<f64> {
-        let scale = 14.0;
-        let pic = Rect::from_min_max(rect.min, pos2(rect.right(), rect.bottom() - scale));
+        // The band names and the scale are below the picture.
+        let (names, scale) = (13.0, 14.0);
+        let pic = Rect::from_min_max(rect.min, pos2(rect.right(), rect.bottom() - names - scale));
         let (top, low) = pic.split_top_bottom_at_y((pic.top() + pic.height() * 0.42).round());
         for r in &self.rows {
             if self.mean.len() == r.len() {
@@ -197,6 +199,7 @@ impl Radio {
         self.waterfall.show(ui, low, self.part, rows);
         self.spectrum(ui, top);
         let p = ui.painter_at(rect);
+        let row = Rect::from_x_y_ranges(rect.x_range(), pic.bottom()..=pic.bottom() + names);
         let (from, to) = self.edges;
         if to <= from {
             p.rect_filled(pic, 0.0, WELL);
@@ -213,11 +216,23 @@ impl Radio {
         let mut f = (hz(pic.left()) / step).ceil() * step;
         while f <= hz(pic.right()) {
             let x = x_of(f);
-            p.line_segment([pos2(x, pic.bottom()), pos2(x, pic.bottom() + 3.0)], Stroke::new(1.0, DIM));
+            p.line_segment([pos2(x, row.bottom()), pos2(x, row.bottom() + 3.0)], Stroke::new(1.0, DIM));
             let t = if step >= 1e6 { format!("{:.0}", f / 1e6) } else { format!("{:.2}", f / 1e6) };
             let half = t.len() as f32 * 3.0;
             p.text(pos2(x.clamp(rect.left() + half, rect.right() - half), rect.bottom()), Align2::CENTER_BOTTOM, t, font(9.0), DIM);
             f += step;
+        }
+        for b in &bands::BANDS {
+            let r = Rect::from_x_y_ranges(x_of(b.from * 1e3)..=x_of(b.to * 1e3), row.top() + 1.0..=row.bottom()).intersect(rect);
+            if r.width() < 1.0 {
+                continue;
+            }
+            p.rect_filled(r, 0.0, b.kind.colour());
+            // The longest name that has space.
+            let fit = b.names().into_iter().map(|n| p.layout_no_wrap(n, font(9.0), Color32::WHITE)).find(|g| g.size().x + 2.0 <= r.width());
+            if let Some(g) = fit {
+                p.galley(r.center() - g.size() / 2.0, g, Color32::WHITE);
+            }
         }
         // The channel of the decoder.
         if let Some(k) = khz {
@@ -228,16 +243,12 @@ impl Radio {
         }
         let label = format!("BAND  {:.3} to {:.3} MHz", hz(pic.left()).max(0.0) / 1e6, hz(pic.right()) / 1e6);
         title(&p, pic, &label);
-        let hit = ui.interact(pic, ui.id().with("band"), Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::Crosshair);
+        let hit = ui.interact(pic.union(row), ui.id().with("band"), Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::Crosshair);
         if let Some(q) = hit.hover_pos() {
+            let khz = hz(q.x) / 1000.0;
+            let name = bands::at(khz).map_or(String::new(), |b| b.names()[0].clone() + "  ");
             p.line_segment([pos2(q.x, pic.top()), pos2(q.x, pic.bottom())], Stroke::new(1.0, Color32::from_white_alpha(70)));
-            p.text(
-                pic.right_top() + vec2(-5.0, 2.0),
-                Align2::RIGHT_TOP,
-                format!("{:.0} kHz", hz(q.x) / 1000.0),
-                font(11.0),
-                Color32::WHITE,
-            );
+            p.text(pic.right_top() + vec2(-5.0, 2.0), Align2::RIGHT_TOP, format!("{name}{khz:.0} kHz"), font(11.0), Color32::WHITE);
             let wheel = ui.input(|i| i.smooth_scroll_delta().y);
             if wheel != 0.0 {
                 let at = a + (b - a) * f64::from((q.x - pic.left()) / pic.width());
