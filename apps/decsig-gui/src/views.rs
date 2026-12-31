@@ -21,12 +21,22 @@ pub struct Picture(Option<TextureHandle>);
 
 impl Picture {
     pub fn show(&mut self, ui: &Ui, rect: Rect, image: ColorImage) {
+        self.set(ui, image);
+        self.draw(ui, rect);
+    }
+
+    pub fn set(&mut self, ui: &Ui, image: ColorImage) {
         match &mut self.0 {
             Some(t) => t.set(image, TextureOptions::NEAREST),
             None => self.0 = Some(ui.ctx().load_texture("picture", image, TextureOptions::NEAREST)),
         }
+    }
+
+    pub fn draw(&self, ui: &Ui, rect: Rect) {
         let uv = Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0));
-        ui.painter().image(self.0.as_ref().unwrap().id(), rect, uv, Color32::WHITE);
+        if let Some(t) = &self.0 {
+            ui.painter().image(t.id(), rect, uv, Color32::WHITE);
+        }
     }
 }
 

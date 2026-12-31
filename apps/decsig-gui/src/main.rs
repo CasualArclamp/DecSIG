@@ -12,6 +12,7 @@ static MEMORY: mimalloc::MiMalloc = mimalloc::MiMalloc;
 mod aircraft;
 mod app;
 mod bands;
+mod coast;
 mod freq_display;
 mod history;
 mod look;

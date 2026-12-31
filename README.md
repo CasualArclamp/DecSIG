@@ -80,7 +80,8 @@ If this software is useful to you, please think about a
 
 ## Licence
 
-GPL-3.0-or-later. See [LICENSE](LICENSE). The HFDL sequences and message fields follow
+GPL-3.0-or-later. See [LICENSE](LICENSE). The coastline of the
+map is [Natural Earth](https://www.naturalearthdata.com) (public domain). The HFDL sequences and message fields follow
 [dumphfdl](https://github.com/szpajder/dumphfdl) (GPL-3.0-or-later). The FT8
 tables and message format follow [ft8_lib](https://github.com/kgoba/ft8_lib)
 (MIT). The military modem modes follow MIL-STD-188-110C and are checked

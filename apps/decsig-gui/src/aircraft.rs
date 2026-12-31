@@ -3,6 +3,7 @@
 
 use crate::app::title;
 use crate::look::{AXIS, DIM, GOOD, HEAD, LINE, SELECT, TEXT, TRACE, WELL, font};
+use crate::views::{Picture, snap};
 use decsig_modes::fleet::{Fleet, Row, STATIONS, place};
 use eframe::egui::{self, Align2, Color32, Pos2, Rect, Sense, Stroke, Ui, pos2, vec2};
 
@@ -51,6 +52,8 @@ pub struct Aircraft {
     /// The user moved the map. Without this it shows all aircraft.
     hand: Option<Place>,
     picked: Option<u32>,
+    land: Picture,
+    land_at: Option<(Place, [usize; 2])>,
     /// The time of the last HFDL signal. The map and the list are on show.
     seen: Option<f64>,
 }
@@ -153,7 +156,7 @@ impl Aircraft {
         let (a0, a1) = ends(&mut all.iter().map(|p| p.0));
         let (o0, o1) = ends(&mut all.iter().map(|p| lon(p.1)));
         let scale = (f64::from(rect.width()) * 0.75 / (o1 - o0).max(30.0)).min(f64::from(rect.height()) * 0.75 / (a1 - a0).max(20.0));
-        Place { lat: (a0 + a1) / 2.0, lon: (o0 + o1) / 2.0, scale }
+        Place { lat: (a0 + a1) / 2.0, lon: ((o0 + o1) / 2.0 + 540.0).rem_euclid(360.0) - 180.0, scale }
     }
 
     pub fn map(&mut self, ui: &mut Ui, rect: Rect, now: f64) {
@@ -175,7 +178,7 @@ impl Aircraft {
         if hit.dragged() {
             let d = hit.drag_delta();
             v.lat = (v.lat + f64::from(d.y) / v.scale).clamp(-90.0, 90.0);
-            v.lon -= f64::from(d.x) / v.scale;
+            v.lon = (v.lon - f64::from(d.x) / v.scale + 540.0).rem_euclid(360.0) - 180.0;
             self.hand = Some(v);
         }
         if hit.double_clicked() {
@@ -185,6 +188,16 @@ impl Aircraft {
             let o = (lon - v.lon + 540.0).rem_euclid(360.0) - 180.0;
             rect.center() + vec2((o * v.scale) as f32, ((v.lat - lat) * v.scale) as f32)
         };
+        // The land stays as a texture until the map moves.
+        let (r, size) = snap(ui.ctx(), rect);
+        let k = f64::from(ui.ctx().pixels_per_point());
+        let shift = (r.center() - rect.center()) / v.scale as f32;
+        let place = Place { lat: v.lat - f64::from(shift.y), lon: v.lon + f64::from(shift.x), scale: v.scale * k };
+        if self.land_at != Some((place, size)) {
+            self.land_at = Some((place, size));
+            self.land.set(ui, crate::coast::picture(size, place.lat, place.lon, place.scale));
+        }
+        self.land.draw(ui, r);
         let step = [1.0, 2.0, 5.0, 10.0, 20.0, 30.0].into_iter().find(|s| s * v.scale > 40.0).unwrap_or(60.0);
         let grid = Stroke::new(1.0, AXIS);
         for k in 0..(360.0 / step) as i32 {
