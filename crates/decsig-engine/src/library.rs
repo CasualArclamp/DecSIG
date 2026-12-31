@@ -25,6 +25,9 @@ pub struct Entry {
     /// The wiki lists the signal as inactive. The network does not train on it.
     #[serde(default)]
     pub inactive: bool,
+    /// The raw bits are coded or encrypted, so text in them is always false.
+    #[serde(default)]
+    pub coded: bool,
 }
 
 macro_rules! files {

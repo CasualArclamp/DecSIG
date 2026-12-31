@@ -7,3 +7,4 @@ shift_hz = [140.0]
 users = "Russian military"
 description = "The synchronisation of an analogue voice scrambler. The scrambled voice is above and below it."
 wiki = "https://www.sigidwiki.com/wiki/Yachta_T-219_Voice_Scrambler"
+coded = true

@@ -366,7 +366,7 @@ pub fn strings(b: &[u8]) -> Vec<Hit> {
     // One string for each place: the strongest reading.
     let mut keep: Vec<Hit> = vec![];
     for h in hits {
-        if round_and_round(&b[h.at..(h.at + h.bits).min(b.len())]) && marks(&h.text) == 0.0 {
+        if idle_loop(b, &h) {
             continue;
         }
         let over = |k: &Hit| (k.at + k.bits).min(h.at + h.bits).saturating_sub(k.at.max(h.at));
@@ -376,19 +376,23 @@ pub fn strings(b: &[u8]) -> Vec<Hit> {
     }
     keep.iter_mut().for_each(|h| settle(b, &changes, h));
     // The final code can read a mark in a different way.
-    keep.retain(|h| marks(&h.text) > 0.0 || !round_and_round(&b[h.at..(h.at + h.bits).min(b.len())]));
+    keep.retain(|h| !idle_loop(b, h));
     keep.sort_by_key(|h| h.at);
     keep
 }
 
-/// A short pattern that repeats, such as mains hum on a carrier. It can look like one word
-/// many times. Only the usual test loops count as text then.
-fn round_and_round(b: &[u8]) -> bool {
-    b.len() > 120
-        && (1..=40).any(|p| {
-            let same = b.iter().zip(&b[p..]).filter(|(a, b)| a == b).count();
-            same * 100 >= 90 * (b.len() - p)
-        })
+/// A pattern that repeats, such as mains hum on a carrier or the idle signal of a modem. It
+/// can look like one word many times. Only the usual test loops count as text then. A longer
+/// cycle can be a call sign in a loop, so it must also have a character that calls do not use.
+fn idle_loop(b: &[u8], h: &Hit) -> bool {
+    let b = &b[h.at..(h.at + h.bits).min(b.len())];
+    let cycle = |p: usize| {
+        let same = b.iter().zip(&b[p..]).filter(|(a, b)| a == b).count();
+        same * 100 >= 90 * (b.len() - p)
+    };
+    let strange = h.text.chars().any(|c| !c.is_ascii_alphanumeric() && !c.is_whitespace() && !".,/-+?:'()".contains(c));
+    let longest = if strange { (b.len() / 3).min(224) } else { 40 };
+    b.len() > 120 && marks(&h.text) == 0.0 && (1..=longest).any(cycle)
 }
 
 /// Words of test loops and message headers. Their letters are rare in usual text, so
@@ -596,6 +600,16 @@ mod tests {
             let b: Vec<u8> = (0..2400).map(|i| one[i % p] ^ u8::from(r.below(100) == 0)).collect();
             let h: Vec<String> = strings(&b).into_iter().map(|h| h.text).filter(|t| marks(t) == 0.0).collect();
             assert!(h.is_empty(), "{h:?}");
+        }
+    }
+
+    #[test]
+    fn the_idle_signal_of_a_modem_is_not_text() {
+        // The characters "TuE]QW" with a start bit and a stop bit, as XSL gave them.
+        let word: Vec<u8> = b"TuE]QW".iter().flat_map(|c| std::iter::once(0).chain((0..7).map(move |i| c >> i & 1)).chain([1])).collect();
+        let b: Vec<u8> = word.iter().copied().cycle().take(700).collect();
+        for h in strings(&b) {
+            assert!(!h.text.contains("E]QW"), "{}", h.text);
         }
     }
 

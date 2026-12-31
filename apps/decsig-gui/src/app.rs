@@ -1221,7 +1221,8 @@ impl App {
         let bits = if corrected { &self.data } else { &self.bits };
         // With no text of its own, the mode output is the same as Auto.
         let raw = self.text.is_empty() && !bits.is_empty();
-        let read = raw || show != Show::Decoder;
+        let coded = raw && show == Show::Decoder && self.report.as_ref().and_then(|r| r.top()).is_some_and(|t| t.entry.coded);
+        let read = (raw && !coded) || show != Show::Decoder;
         if read {
             self.reader.look(bits, show);
             if raw && matches!(show, Show::Decoder | Show::Auto) {
@@ -1244,6 +1245,8 @@ impl App {
             if matches!(show, Show::Decoder | Show::Auto) && self.reader.text.is_empty() && !self.reader.note.is_empty() {
                 note += "\nProbably encrypted, idle or not corrected.";
             }
+        } else if coded {
+            note = "The data of this mode is coded or encrypted. The bit raster shows the raw bits.".into();
         } else if self.text.is_empty() {
             note = if self.rows.is_empty() { "No output yet" } else { "The picture is in the views at the left" }.into();
         }
