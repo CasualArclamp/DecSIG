@@ -362,6 +362,7 @@ impl App {
             Source::Kiwi { address, .. } => format!("KiwiSDR {address}"),
             Source::Card { name, .. } if name.is_empty() => "Sound card".into(),
             Source::Card { name, .. } => name.clone(),
+            Source::Radio { options, .. } => options.model.name().into(),
         };
         self.on_kiwi = false;
         self.dial_at = None;

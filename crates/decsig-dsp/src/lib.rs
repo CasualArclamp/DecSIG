@@ -4,6 +4,7 @@
 pub mod chan;
 pub mod file;
 pub mod spec;
+pub mod wide;
 
 pub use num_complex::{Complex32 as C32, Complex64 as C64};
 use std::f64::consts::{PI, TAU};

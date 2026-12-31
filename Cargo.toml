@@ -16,6 +16,7 @@ flate2 = "1"
 decdrm-core = { git = "https://github.com/CasualArclamp/DecDRM", tag = "v0.8.0" }
 decsig-dsp = { path = "crates/decsig-dsp" }
 decsig-modes = { path = "crates/decsig-modes" }
+decsig-radio = { path = "crates/decsig-radio" }
 decsig-engine = { path = "crates/decsig-engine" }
 
 # DSP is too slow without optimisation.

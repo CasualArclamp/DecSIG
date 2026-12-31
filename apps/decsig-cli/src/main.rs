@@ -10,7 +10,7 @@ use decsig_dsp::chan::{model, models, pass};
 use decsig_dsp::file::{Kind, Recording, read, write_audio};
 use decsig_dsp::{C32, FS, Rng, channel, spec};
 use decsig_engine::identify::{AUDIO_CENTRES, BROADCAST, identify, identify_wide, is_wide, name};
-use decsig_engine::live::{Live, Source};
+use decsig_engine::live::{Live, Source, radio};
 use decsig_engine::{Report, State, measure};
 use decsig_modes::codes::{self, Code};
 use decsig_modes::{Found, Out, all, mode};
@@ -22,6 +22,9 @@ const HELP: &str = "decsig: name and decode HF signals
   decsig identify FILE [--centre HZ] [--width HZ] [--start S] [--seconds S]
                        [--iq | --audio] [--json] [--mode ID] [--code CODE]
   decsig watch FILE [--speed X] [--code CODE]   run a file as a live signal, and print each change
+  decsig radio                     the receivers, and which ones are connected
+  decsig radio NAME --khz KHZ [--seconds S] [--rate SPS] [--span HZ] [--address HOST:PORT]
+                       [--file FIRMWARE] [--converter MHZ]   decode a channel of a receiver
   decsig bits FILE [--code CODE]   read a text file of 0 and 1
   decsig score FILE...             one line for each file
   decsig make MODE FILE.wav [--seconds S] [--snr DB] [--channel KEY] [--seed N]
@@ -91,8 +94,9 @@ fn run(r: &Recording, centre: Option<f64>, width: Option<f64>) -> (Report, f64) 
 }
 
 /// Run a file as a live signal and print each change of the name, with its time.
-fn watch(file: &Path, kind: Kind, speed: f64, code: &str) {
-    let live = Live::start(Source::File { path: file.to_path_buf(), kind, again: false }, speed);
+/// `seconds` is for a source without an end.
+fn watch(source: Source, speed: f64, code: &str, seconds: f64) {
+    let live = Live::start(source, speed);
     let (mut last, mut seen, mut data) = (String::new(), 0, vec![]);
     loop {
         std::thread::sleep(std::time::Duration::from_millis(20));
@@ -119,7 +123,13 @@ fn watch(file: &Path, kind: Kind, speed: f64, code: &str) {
                 last = name;
             }
         }
-        if v.ended && v.looked >= v.now {
+        if v.failed {
+            eprintln!("{}", v.status);
+        }
+        if v.failed || (v.ended && v.looked >= v.now) || v.now > seconds {
+            if let Some(b) = &v.band {
+                eprintln!("{}: {:.3} to {:.3} MHz, {} band rows, {} blocks lost", b.name, b.from / 1e6, b.to / 1e6, b.rows.len(), b.lost);
+            }
             break;
         }
     }
@@ -287,7 +297,25 @@ fn command(mut a: Args) -> Result<(), String> {
             let speed = a.number("--speed")?.unwrap_or(1.0);
             let code = a.value("--code")?;
             let file = a.0.first().ok_or("name a file")?;
-            watch(Path::new(file), kind, speed, code.as_deref().unwrap_or("auto"));
+            let s = Source::File { path: PathBuf::from(file), kind, again: false };
+            watch(s, speed, code.as_deref().unwrap_or("auto"), f64::INFINITY);
+        }
+        "radio" => {
+            let khz = a.number("--khz")?.unwrap_or(10_000.0);
+            let (rate, span) = (a.number("--rate")?.unwrap_or(0.0), a.number("--span")?.unwrap_or(48e3));
+            let converter = a.number("--converter")?.unwrap_or(0.0) * 1e6;
+            let (seconds, code) = (a.number("--seconds")?.unwrap_or(60.0), a.value("--code")?);
+            let (address, file) = (a.value("--address")?.unwrap_or_default(), a.value("--file")?.map(PathBuf::from));
+            let Some(name) = a.0.first() else {
+                let found = radio::connected();
+                for m in radio::Model::ALL {
+                    println!("{:10} {}{}", m.key(), m.name(), if found.contains(&m) { "  (connected)" } else { "" });
+                }
+                return Ok(());
+            };
+            let model = radio::Model::parse(name).ok_or_else(|| format!("no receiver {name}"))?;
+            let options = radio::Options { model, hz: khz * 1000.0, rate, address, file, converter };
+            watch(Source::Radio { options, span }, 1.0, code.as_deref().unwrap_or("auto"), seconds);
         }
         "bits" => {
             let code = a.value("--code")?.unwrap_or("auto".into());

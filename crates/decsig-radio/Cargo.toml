@@ -1,0 +1,22 @@
+# made by CasualArclamp
+[package]
+name = "decsig-radio"
+description = "The receivers of DecSIG: USB radios and network radios, one interface"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+decsig-dsp.workspace = true
+# The HackRF, Airspy and SDRplay drivers of DecDAB (same author).
+decdab-core = { git = "https://github.com/CasualArclamp/DecDAB", rev = "1fffacc" }
+decdab-io = { git = "https://github.com/CasualArclamp/DecDAB", rev = "1fffacc", features = ["hackrf", "airspy", "sdrplay"] }
+# The version that DecDAB uses.
+nusb = "0.1.14"
+ruzstd = "0.8"
+rustfft.workspace = true
+
+[lints]
+workspace = true

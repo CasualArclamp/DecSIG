@@ -102,6 +102,7 @@ Steps 4 to 6 repeat while the signal continues. The result can thus improve.
 |---|---|---|
 | `decsig-dsp` | Files, down-converter, filters, spectra, channel models | `decarq-chan`, QSB |
 | `decsig-modes` | A generator, a matched test and a decoder for each mode | New |
+| `decsig-radio` | SDR receivers, USB and network ([RADIOS.md](RADIOS.md)) | `decdab-io` |
 | `decsig-engine` | Measurement, TOML library, names, live channel, KiwiSDR | `decdrm-kiwi` |
 | `decsig-cli`, `decsig-gui` | The two programs | egui, as in DecARQ |
 

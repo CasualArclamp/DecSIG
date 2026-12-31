@@ -9,8 +9,10 @@ use crate::measure::{band, measure};
 use crate::monitor::Band;
 use decdrm_kiwi::{KiwiAddress, KiwiConfig, KiwiState, KiwiStream};
 use decsig_dsp::file::{Kind, read};
+use decsig_dsp::wide::Wide;
 use decsig_dsp::{C32, channel, spec};
 use decsig_modes::{Item, Out, Point, View};
+pub use decsig_radio as radio;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -53,6 +55,28 @@ pub enum Source {
         feed: Feed,
         khz: Option<f64>,
     },
+    /// A receiver for a wide band. `span` is the width of the channel for the decoder, Hz.
+    Radio {
+        options: radio::Options,
+        span: f64,
+    },
+}
+
+/// The widths to select from.
+pub const SPANS: [f64; 3] = [48e3, 96e3, 192e3];
+const BAND_ROWS: f64 = 12.0;
+
+/// All of the band that a receiver gives.
+#[derive(Default)]
+pub struct BandView {
+    pub name: String,
+    /// The edges of the band, Hz.
+    pub from: f64,
+    pub to: f64,
+    /// New since the last `take`: the power of equal parts of the band.
+    pub rows: Vec<Vec<f32>>,
+    pub controls: Vec<radio::Control>,
+    pub lost: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -89,6 +113,7 @@ pub struct View1 {
     /// Seconds of work for the last look.
     pub cost: f64,
     pub view: Option<View>,
+    pub band: Option<BandView>,
     /// New since the last `take`.
     pub rows: Vec<Vec<f32>>,
     pub points: Vec<Point>,
@@ -109,6 +134,8 @@ struct Shared {
     tune: Mutex<(Tune, u64)>,
     /// A new frequency for the receiver, kHz.
     dial: Mutex<Option<f64>>,
+    /// New values for the controls of the receiver.
+    orders: Mutex<Vec<(String, f64)>>,
     stop: AtomicBool,
 }
 
@@ -130,6 +157,7 @@ impl Live {
             memory: Mutex::new(Memory { x: vec![], base: 0 }),
             tune: Mutex::new((Tune { centre: 0.0, width: 8000.0, auto: true }, 0)),
             dial: Mutex::new(None),
+            orders: Mutex::new(vec![]),
             stop: AtomicBool::new(false),
         });
         let s = shared.clone();
@@ -138,6 +166,7 @@ impl Live {
                 Source::File { path, kind, again } => run_file(&s, &path, kind, again, speed),
                 Source::Kiwi { address, khz } => run_kiwi(&s, &address, khz),
                 Source::Card { name, feed, khz } => run_card(&s, &name, feed, khz),
+                Source::Radio { options, span } => run_radio(&s, &options, span),
             };
             let mut v = s.view.lock().unwrap();
             v.ended = true;
@@ -162,9 +191,14 @@ impl Live {
         self.shared.tune.lock().unwrap().0
     }
 
-    /// Tune the receiver to a new frequency on the open connection. Only a KiwiSDR can do this.
+    /// Tune the receiver to a new frequency on the open connection. A KiwiSDR and a radio can do this.
     pub fn set_dial(&self, khz: f64) {
         *self.shared.dial.lock().unwrap() = Some(khz);
+    }
+
+    /// Change a control of the radio.
+    pub fn set_control(&self, key: &str, value: f64) {
+        self.shared.orders.lock().unwrap().push((key.into(), value));
     }
 
     /// A second reader of the source, for the Monitor.
@@ -394,6 +428,100 @@ fn run_card(s: &Shared, name: &str, feed: Feed, khz: Option<f64>) -> Result<(), 
     Ok(())
 }
 
+/// The receiver has a new frequency. The old samples are from a different one: no look goes across
+/// the change.
+fn moved(s: &Shared, khz: f64) {
+    {
+        let mut v = s.view.lock().unwrap();
+        v.cut = v.now;
+        v.khz = v.khz.map(|_| khz);
+        v.report = None;
+        v.rows.clear();
+    }
+    s.tune.lock().unwrap().1 += 1;
+}
+
+/// The band centre for a channel at `hz`: the channel is not in the middle, because many receivers
+/// have an error there.
+fn place(hz: f64, rate: f64, span: f64, range: (f64, f64)) -> f64 {
+    let most = (0.4 * rate - span / 2.0).max(0.0);
+    (hz - (0.15 * rate).max(0.75 * span).min(most)).clamp(range.0, range.1.max(range.0))
+}
+
+fn run_radio(s: &Shared, o: &radio::Options, span: f64) -> Result<(), String> {
+    // Two sources cannot use one receiver: a new source waits until the old one closed it.
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    if s.stop.load(Ordering::Relaxed) {
+        return Ok(());
+    }
+    let mut r = radio::open(o)?;
+    let (rate, real) = (r.rate(), r.real());
+    let mut w = Wide::new(rate, real, span, BAND_ROWS);
+    let (out, half) = (w.out_rate(), w.out_rate() / 2.0);
+    let limit = |hz: f64| if real { hz.clamp(0.0, rate / 2.0) } else { hz.max(0.0) };
+    let mut hz = limit(o.hz);
+    if !real {
+        r.tune(place(hz, rate, out, r.range()))?;
+    }
+    let edges = |c: f64| if real { (0.0, rate / 2.0) } else { (c - rate / 2.0, c + rate / 2.0) };
+    {
+        let mut v = s.view.lock().unwrap();
+        (v.rate, v.iq, v.khz, v.status) = (out, true, Some(hz / 1000.0), "receiving".into());
+        let (from, to) = edges(r.centre());
+        v.band = Some(BandView { name: r.name(), from, to, controls: r.controls(), ..Default::default() });
+    }
+    let mut p = Painter { next: out / ROWS_PER_SECOND, hop: out / ROWS_PER_SECOND };
+    let (mut x, mut y, mut mean) = (vec![], vec![], C32::ZERO);
+    while !s.stop.load(Ordering::Relaxed) {
+        let dial = s.dial.lock().unwrap().take();
+        if let Some(new) = dial.map(|k| limit(k * 1000.0)).filter(|f| *f != hz) {
+            hz = new;
+            if !real && (hz - r.centre()).abs() + half > 0.45 * rate {
+                r.tune(place(hz, rate, out, r.range()))?;
+                w.reset();
+            }
+            moved(s, hz / 1000.0);
+        }
+        let orders = std::mem::take(&mut *s.orders.lock().unwrap());
+        let news = !orders.is_empty();
+        for (k, value) in orders {
+            let status = r.set(&k, value).map_or_else(|e| e, |()| "receiving".into());
+            s.view.lock().unwrap().status = status;
+        }
+        let centre = r.centre();
+        w.set_centre(hz - centre);
+        x.clear();
+        r.read(&mut x)?;
+        if !real {
+            // The DC error of the receiver. It changes slowly.
+            let m = x.iter().sum::<C32>() / x.len().max(1) as f32;
+            mean += (m - mean) * 0.05;
+            x.iter_mut().for_each(|v| *v -= mean);
+        }
+        y.clear();
+        w.push(&x, &mut y);
+        if !y.is_empty() {
+            receive(s, &mut p, &y, out);
+        }
+        let mut v = s.view.lock().unwrap();
+        let b = v.band.get_or_insert_default();
+        if (b.from, b.to) != edges(centre) {
+            (b.from, b.to) = edges(centre);
+            b.rows.clear();
+        }
+        if news || b.lost != r.lost() {
+            (b.controls, b.name, b.lost) = (r.controls(), r.name(), r.lost());
+        }
+        b.rows.append(&mut w.rows);
+        let n = b.rows.len();
+        if n > 500 {
+            b.rows.drain(..n - 500);
+        }
+    }
+    Ok(())
+}
+
 fn run_kiwi(s: &Shared, address: &str, mut khz: f64) -> Result<(), String> {
     let mut cfg = KiwiConfig::new(KiwiAddress::parse(address).map_err(|e| format!("{e:?}"))?, khz);
     cfg.ident = "DecSIG".into();
@@ -405,15 +533,7 @@ fn run_kiwi(s: &Shared, address: &str, mut khz: f64) -> Result<(), String> {
         if let Some(new) = dial.filter(|f| *f != khz) {
             khz = new;
             k.tune(khz);
-            // The old samples are from a different frequency: no look goes across the change.
-            {
-                let mut v = s.view.lock().unwrap();
-                v.cut = v.now;
-                v.khz = v.khz.map(|_| khz);
-                v.report = None;
-                v.rows.clear();
-            }
-            s.tune.lock().unwrap().1 += 1;
+            moved(s, khz);
         }
         let v = k.read_blocking(2048, Duration::from_millis(200)).map_err(|e| e.0)?;
         let st = k.status();

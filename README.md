@@ -66,6 +66,7 @@ cargo run --release -p decsig-cli -- identify recording.mp3
 
 - [Modes](docs/MODES.md)
 - [Design and plan](docs/DESIGN.md)
+- [SDR receivers](docs/RADIOS.md) (command line only at this time)
 - [Test results](docs/RESULTS.md)
 
 The mode data is from the
