@@ -1,7 +1,7 @@
 // made by CasualArclamp
 //! The DecSIG window.
 //!
-//! decsig-gui [FILE] [--kiwi HOST:PORT --khz F] [--card NAME --feed audio|right|iq|qi] [--iq | --audio] [--shot FILE.png --after S] [--receivers] [--monitor VOLUME] [--size W,H] [--code strings|ascii|ita2|...]
+//! decsig-gui [FILE] [--kiwi HOST:PORT --khz F] [--radio NAME --khz F --rate SPS --span HZ --address HOST:PORT --file FIRMWARE --converter MHZ] [--card NAME --feed audio|right|iq|qi] [--iq | --audio] [--shot FILE.png --after S] [--receivers] [--monitor VOLUME] [--size W,H] [--code strings|ascii|ita2|...]
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 /// The tests use many large blocks of memory for a short time. The allocator of the system
@@ -13,12 +13,13 @@ mod app;
 mod freq_display;
 mod history;
 mod look;
+mod radio_panel;
 mod select;
 mod views;
 
 use decsig_dsp::file::Kind;
 use decsig_engine::card::Feed;
-use decsig_engine::live::Source;
+use decsig_engine::live::{Source, radio};
 use eframe::egui;
 
 fn main() -> eframe::Result {
@@ -36,6 +37,14 @@ fn main() -> eframe::Result {
     let khz = value("--khz").and_then(|v| v.parse().ok());
     let card = value("--card");
     let feed = value("--feed").and_then(|v| Feed::parse(&v)).unwrap_or_default();
+    let mut number = |f: &str| value(f).and_then(|v| v.parse::<f64>().ok());
+    let (rate, span, converter) =
+        (number("--rate").unwrap_or(0.0), number("--span").unwrap_or(48e3), number("--converter").unwrap_or(0.0) * 1e6);
+    let (address, file) = (value("--address").unwrap_or_default(), value("--file").map(Into::into));
+    let radio = value("--radio").and_then(|v| radio::Model::parse(&v)).map(|model| Source::Radio {
+        options: radio::Options { model, hz: khz.unwrap_or(8957.0) * 1000.0, rate, address, file, converter },
+        span,
+    });
     let shot = value("--shot");
     let show = value("--code").and_then(|v| app::Show::parse(&v));
     let after: f64 = value("--after").and_then(|v| v.parse().ok()).unwrap_or(10.0);
@@ -56,12 +65,13 @@ fn main() -> eframe::Result {
     } else {
         Kind::Auto
     };
-    let source = match (kiwi, card, a.iter().find(|v| !v.starts_with("--"))) {
+    let given = match (kiwi, card, a.iter().find(|v| !v.starts_with("--"))) {
         (_, Some(name), _) => Some(Source::Card { name, feed, khz }),
         (Some(address), None, _) => Some(Source::Kiwi { address, khz: khz.unwrap_or(8453.0) }),
         (None, None, Some(f)) => Some(Source::File { path: f.into(), kind, again: true }),
         _ => None,
     };
+    let source = radio.or(given);
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("DecSIG")

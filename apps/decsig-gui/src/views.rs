@@ -3,7 +3,6 @@
 //! 1:1 on the physical pixels of the screen.
 
 use crate::look::{AXIS, DOT, FILL, HEAD, TRACE, WARN, WELL, font};
-use decsig_engine::live::ROW_BINS;
 use eframe::egui::{Align2, Color32, ColorImage, Context, Pos2, Rect, Stroke, TextureHandle, TextureOptions, Ui, pos2, vec2};
 use std::collections::VecDeque;
 
@@ -63,24 +62,34 @@ impl Waterfall {
         *self = Self::new();
     }
 
-    /// One line of pixels: the strongest bin under each pixel, or a mix of two bins
-    /// when a bin is wider than a pixel.
-    fn line(&self, row: &[f32], w: usize) -> Vec<Color32> {
-        let n = ROW_BINS as f64;
-        let (a, b) = self.span;
+    /// The strongest bin under each pixel, or a mix of two bins when a bin is wider than a pixel.
+    pub fn columns(row: &[f32], (a, b): (f64, f64), w: usize) -> Vec<f32> {
+        let n = row.len() as f64;
+        if row.len() < 2 {
+            return vec![0.0; w];
+        }
         let step = (b - a) * n / w as f64;
-        let (lo, hi) = self.range;
         (0..w)
             .map(|i| {
                 let f = a * n + i as f64 * step;
-                let p = if step >= 1.0 {
-                    let (s, e) = (f.max(0.0) as usize, ((f + step).ceil().max(0.0) as usize).min(ROW_BINS));
+                if step >= 1.0 {
+                    let (s, e) = (f.max(0.0) as usize, ((f + step).ceil().max(0.0) as usize).min(row.len()));
                     row.get(s..e).map_or(0.0, |v| v.iter().copied().fold(0.0, f32::max))
                 } else {
                     let c = (f + step / 2.0 - 0.5).clamp(0.0, n - 1.001);
                     let (k, u) = (c as usize, c.fract() as f32);
                     row[k] * (1.0 - u) + row[k + 1] * u
-                };
+                }
+            })
+            .collect()
+    }
+
+    /// One line of pixels.
+    fn line(&self, row: &[f32], w: usize) -> Vec<Color32> {
+        let (lo, hi) = self.range;
+        Self::columns(row, self.span, w)
+            .into_iter()
+            .map(|p| {
                 let v = (10.0 * p.max(1e-20).log10() - lo) / (hi - lo).max(1.0);
                 self.palette[(v.clamp(0.0, 1.0) * 255.0) as usize]
             })
@@ -89,8 +98,8 @@ impl Waterfall {
 
     fn level(&mut self, row: &[f32]) {
         // The colours follow the noise and the peaks slowly.
-        let n = ROW_BINS as f64;
-        let (a, b) = ((self.span.0 * n) as usize, ((self.span.1 * n) as usize).min(ROW_BINS));
+        let n = row.len() as f64;
+        let (a, b) = ((self.span.0 * n) as usize, ((self.span.1 * n) as usize).min(row.len()));
         let Some(v) = row.get(a..b).filter(|v| v.len() > 8) else { return };
         let mut v = v.to_vec();
         let k = v.len() * 3 / 10;
@@ -117,7 +126,7 @@ impl Waterfall {
                 self.texture.as_mut().unwrap().set_partial([0, self.head], img, TextureOptions::NEAREST);
             }
             self.rows.push_front(row);
-            self.rows.truncate(KEEP);
+            self.rows.truncate(KEEP.max(h));
         }
         if again {
             let mut px = Vec::with_capacity(w * h);

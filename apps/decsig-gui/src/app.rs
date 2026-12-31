@@ -1,5 +1,5 @@
 // made by CasualArclamp
-//! The window, layout 3: all measurement views are open.
+//! The window: all measurement views are open. A radio adds the band strip and its panel.
 
 use crate::look::{APP, AXIS, BAD, BAR, DIM, GOOD, HEAD, LINE, SELECT, TEXT, WARN, WELL, font};
 use crate::select::{self, Drag, Part};
@@ -60,6 +60,7 @@ impl Show {
 use crate::freq_display;
 use crate::history::History;
 use crate::look::PANEL;
+use crate::radio_panel::Radio;
 
 const DIAL_HEIGHT: f32 = 26.0;
 
@@ -265,7 +266,9 @@ pub struct App {
     /// The frequency display, Hz. With a time, the change is not at the receiver yet.
     dial: f64,
     dial_at: Option<f64>,
-    on_kiwi: bool,
+    /// The source has a frequency display: a KiwiSDR or a radio.
+    dialled: bool,
+    radio: Radio,
     kiwi_open: bool,
     about: bool,
     monitor: Option<Monitor>,
@@ -296,7 +299,7 @@ impl App {
             khz: None,
             rate: 0.0,
             iq: false,
-            status: "Open a file, a sound card or a KiwiSDR".into(),
+            status: "Open a file, a sound card, a KiwiSDR or a radio".into(),
             failed: false,
             report: None,
             centre: 0.0,
@@ -330,7 +333,8 @@ impl App {
             kiwi_khz: "8453".into(),
             dial: 8_453_000.0,
             dial_at: None,
-            on_kiwi: false,
+            dialled: false,
+            radio: Radio::new(shot.is_none()),
             kiwi_open: false,
             about: false,
             monitor: None,
@@ -364,16 +368,23 @@ impl App {
             Source::Card { name, .. } => name.clone(),
             Source::Radio { options, .. } => options.model.name().into(),
         };
-        self.on_kiwi = false;
+        let is_radio = matches!(s, Source::Radio { .. });
+        self.dialled = false;
         self.dial_at = None;
         if let Source::Kiwi { khz, .. } = &s {
-            self.on_kiwi = true;
+            self.dialled = true;
             self.dial = khz * 1000.0;
+        }
+        if let Source::Radio { options, span } = &s {
+            (self.dialled, self.dial) = (true, options.hz);
+            self.radio.follow(options, *span);
+            (self.radio.open, self.kiwi_open, self.card_open, self.kiwis.shown) = (true, false, false, false);
         }
         self.live = None;
         let listen = self.monitor.take().is_some();
         self.history.source(matches!(s, Source::File { .. }));
         self.live = Some(Live::start(s, 1.0));
+        self.radio.start(self.live.as_ref().filter(|_| is_radio));
         if listen {
             self.listen();
         }
@@ -438,6 +449,9 @@ impl App {
         (self.failed, self.view) = (v.failed, v.view.or(self.view));
         self.status.clone_from(&v.status);
         self.report.clone_from(&v.report);
+        if let Some(b) = &mut v.band {
+            self.radio.take(b);
+        }
         let tune = l.tune();
         self.band = match &v.report {
             _ if !tune.auto => Some(Band { centre: tune.centre, width: tune.width }),
@@ -561,7 +575,7 @@ impl App {
 
     fn header(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
-            if self.on_kiwi && self.live.is_some() {
+            if self.dialled && self.live.is_some() {
                 // The digits are higher than the buttons: all of the row gets their height first.
                 let x = std::mem::take(&mut ui.spacing_mut().item_spacing.x);
                 ui.allocate_exact_size(vec2(0.0, DIAL_HEIGHT), Sense::hover());
@@ -577,8 +591,7 @@ impl App {
             }
             if ui.selectable_label(self.card_open, "Sound card").clicked() {
                 self.card_open = !self.card_open;
-                self.kiwi_open = false;
-                self.kiwis.shown = false;
+                (self.kiwi_open, self.kiwis.shown) = (false, false);
                 self.list_cards();
             }
             if self.card_open {
@@ -612,9 +625,9 @@ impl App {
                 ui.add(egui::TextEdit::singleline(&mut self.kiwi).hint_text("host:port").desired_width(190.0));
                 let e = ui.add(egui::TextEdit::singleline(&mut self.kiwi_khz).desired_width(64.0));
                 let enter = e.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                if let (true, true, Ok(khz)) = (enter, self.on_kiwi && self.live.is_some(), self.kiwi_khz.trim().parse::<f64>()) {
+                if let (true, true, Ok(khz)) = (enter, self.dialled && self.live.is_some(), self.kiwi_khz.trim().parse::<f64>()) {
                     self.dial_at = None;
-                    self.tune_kiwi(khz);
+                    self.tune_dial(khz);
                 }
                 ui.label("kHz");
                 if let (true, Ok(khz)) = (ui.button("Connect").clicked() && !self.kiwi.trim().is_empty(), self.kiwi_khz.trim().parse()) {
@@ -624,11 +637,15 @@ impl App {
                     self.kiwis.shown = !self.kiwis.shown;
                 }
             }
-            let hint = "Stop the file, the sound card or the KiwiSDR. The last views stay.";
+            if ui.selectable_label(self.radio.open, "Radio").on_hover_text("An SDR receiver on this computer or on the network").clicked() {
+                self.radio.open = !self.radio.open;
+                (self.kiwi_open, self.kiwis.shown, self.card_open) = (false, false, false);
+            }
+            let hint = "Stop the source. The last views stay.";
             if self.live.is_some() && ui.button(RichText::new("Stop").color(BAD)).on_hover_text(hint).clicked() {
                 self.stop();
             }
-            if self.on_kiwi {
+            if self.dialled {
                 self.dial_bar(ui);
             }
             if let Some(l) = &self.live {
@@ -668,11 +685,11 @@ impl App {
         ui.label(RichText::new("Hz").color(DIM));
         if self.dial_at.is_some_and(|t| now - t > 0.25) {
             self.dial_at = None;
-            self.tune_kiwi(self.dial / 1000.0);
+            self.tune_dial(self.dial / 1000.0);
         }
     }
 
-    fn tune_kiwi(&mut self, khz: f64) {
+    fn tune_dial(&mut self, khz: f64) {
         self.dial = khz * 1000.0;
         self.kiwi_khz = format!("{khz}");
         if let Some(l) = &self.live {
@@ -1325,17 +1342,17 @@ fn head(ui: &mut Ui, t: &str) {
     ui.label(RichText::new(t).color(HEAD).size(11.0).strong());
 }
 
-fn title(p: &egui::Painter, r: Rect, t: &str) {
+pub fn title(p: &egui::Painter, r: Rect, t: &str) {
     let g = p.layout_no_wrap(t.into(), font(11.0), HEAD);
     let at = r.min + vec2(5.0, 2.0);
     p.rect_filled(Rect::from_min_size(at, g.size()).expand2(vec2(3.0, 0.0)), 0.0, WELL);
     p.galley(at, g, HEAD);
 }
 
-fn inside(ui: &mut Ui, r: Rect, f: impl FnOnce(&mut Ui)) {
+fn inside<T>(ui: &mut Ui, r: Rect, f: impl FnOnce(&mut Ui) -> T) -> T {
     let mut u = ui.new_child(egui::UiBuilder::new().max_rect(r.shrink2(vec2(8.0, 5.0))).layout(egui::Layout::top_down(egui::Align::Min)));
     u.set_clip_rect(r.intersect(ui.clip_rect()));
-    f(&mut u);
+    f(&mut u)
 }
 
 impl eframe::App for App {
@@ -1410,15 +1427,41 @@ impl eframe::App for App {
                 Rect::from_min_max(a, b)
             };
             for y in 0..3 {
-                ui.painter().rect_filled(cell(3, 4, y), 0.0, crate::look::PANEL);
+                ui.painter().rect_filled(cell(3, 4, y), 0.0, PANEL);
             }
-            ui.painter().rect_filled(cell(0, 3, 0), 0.0, crate::look::PANEL);
-            self.waterfall(ui, cell(0, 3, 0), rows);
-            inside(ui, cell(3, 4, 0), |ui| self.result(ui));
+            ui.painter().rect_filled(cell(0, 3, 0), 0.0, PANEL);
+            let mut top = cell(0, 3, 0);
+            if self.radio.on && self.live.is_some() && !self.failed {
+                let (strip, rest) = top.split_top_bottom_at_y((top.top() + (top.height() * 0.36).clamp(72.0, 150.0)).round());
+                if let Some(hz) = self.radio.strip(ui, strip.with_max_y(strip.bottom() - gap), self.khz, self.rate) {
+                    // The receiver gets it after a short pause, as from the frequency display.
+                    (self.dial, self.dial_at) = (hz, Some(time));
+                }
+                top = rest;
+            }
+            self.waterfall(ui, top, rows);
+            let (mut results, mut card) = (cell(3, 4, 0), cell(3, 4, 1));
+            if self.radio.open {
+                // The panel, the result and the card share the two upper cells.
+                let all = results.union(card);
+                let y1 = (all.top() + all.height() * 0.37).round();
+                let y2 = (all.top() + all.height() * 0.75).round();
+                ui.painter().rect_filled(all, 0.0, PANEL);
+                for y in [y1, y2] {
+                    ui.painter().rect_filled(Rect::from_x_y_ranges(all.x_range(), y..=y + gap), 0.0, LINE);
+                }
+                let start = inside(ui, all.with_max_y(y1), |ui| self.radio.panel(ui, self.live.as_ref(), &self.status, self.failed));
+                if start {
+                    let s = self.radio.source(self.dial);
+                    self.open(s);
+                }
+                (results, card) = (Rect::from_x_y_ranges(all.x_range(), y1 + gap..=y2), all.with_min_y(y2 + gap));
+            }
+            inside(ui, results, |ui| self.result(ui));
             self.symbols(ui, cell(0, 1, 1));
             self.acf(ui, cell(1, 2, 1));
             self.baud(ui, cell(2, 3, 1));
-            inside(ui, cell(3, 4, 1), |ui| self.card(ui));
+            inside(ui, card, |ui| self.card(ui));
             self.tones(ui, cell(0, 1, 2));
             self.raster(ui, cell(1, 3, 2));
             {

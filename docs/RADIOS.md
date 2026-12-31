@@ -1,7 +1,14 @@
 # SDR receivers
 
-`decsig-radio` has one interface for all receivers. The window for them is not made yet.
-The command line can use them now:
+Select "Radio" in the window, then the receiver, then "Start". The panel shows the controls of
+that receiver. DecSIG keeps the settings.
+
+- The band strip shows all that the receiver gets. The green box is the channel of the decoder.
+- Click or drag in the strip to tune. Turn the wheel to zoom.
+- Use the frequency display for an exact frequency.
+- A new rate or width starts the receiver again.
+
+The command line can use the receivers too:
 
 ```
 decsig radio                                  the receivers, and which ones are connected

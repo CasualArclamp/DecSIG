@@ -7,7 +7,7 @@ shows its symbols at 60 Hz and decodes it.
 
 ![DecSIG with a 29B6 Kontayner radar](docs/decsig.png)
 
-Inputs: files, sound card (audio, IF or I/Q) and KiwiSDR.
+Inputs: files, sound card (audio, IF or I/Q), KiwiSDR and [SDR receivers](docs/RADIOS.md).
 
 DecSIG names [83 modes](docs/MODES.md):
 
@@ -42,6 +42,8 @@ Get the program for Windows or Linux from the
 - Turn the wheel on the waterfall to zoom.
 - "Monitor" plays the band-pass filter of the decoder. Right click it to select the sound
   output.
+- Select "Radio" for an SDR receiver, then "Start". Click the band strip to tune. Turn the wheel
+  on the strip to zoom.
 - "Stop" stops the file, the sound card or the receiver.
 - "History" in the DECODER panel shows the earlier messages.
 - Select a code in the DECODER panel to read raw bits: ASCII, ITA1, ITA2, MTK-2,
@@ -66,7 +68,7 @@ cargo run --release -p decsig-cli -- identify recording.mp3
 
 - [Modes](docs/MODES.md)
 - [Design and plan](docs/DESIGN.md)
-- [SDR receivers](docs/RADIOS.md) (command line only at this time)
+- [SDR receivers](docs/RADIOS.md)
 - [Test results](docs/RESULTS.md)
 
 The mode data is from the
