@@ -11,7 +11,7 @@ rust-version.workspace = true
 decsig-dsp.workspace = true
 decsig-modes.workspace = true
 decsig-engine.workspace = true
-eframe = { version = "0.36.1", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
+eframe = { version = "0.36.1", default-features = false, features = ["default_fonts", "glow", "links", "wayland", "x11"] }
 rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "async-std"] }
 mimalloc = { version = "3.7.3", default-features = false }
 
