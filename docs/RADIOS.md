@@ -20,7 +20,7 @@ decsig radio rtltcp --address 192.168.1.10:1234 --khz 8957
 
 | Receiver | HF reception | Test with real hardware |
 |---|---|---|
-| RTL-SDR Blog V4, V4L | Internal up-converter | No |
+| RTL-SDR Blog V4, V4L | Internal up-converter | V4: yes, see below |
 | RTL-SDR Blog V3, others | Direct sampling, Q input, below 24 MHz | No |
 | RX-888, RX-888 MkII | 0 to 32 MHz at one time | No |
 | Airspy HF+ | Direct | No |
@@ -34,6 +34,20 @@ decsig radio rtltcp --address 192.168.1.10:1234 --khz 8957
 - On Windows, the USB receivers need the WinUSB driver (Zadig). The SDRplay does not.
 - The RX-888 needs USB 3. At 64 MS/s, signals from 32 to 64 MHz can also show in the HF band,
   because the filter of the receiver ends near 60 MHz.
+
+## Test of the RTL-SDR Blog V4
+
+- Date: 2026-12-31, on Windows, at 2.048 and 2.4 MS/s, with no lost blocks.
+- The V4 refuses a write that is the first USB request after about 250 ms. It is good again after
+  one read. DecSIG does this read and sends the write again. The librtlsdr of SDR++ shows the same
+  fault on this computer.
+- With an HF antenna in Australia at 05:20 UTC, about 22 seconds on each channel:
+
+| Channel | Result |
+|---|---|
+| 14074, 21074 kHz | FT8, proved, with messages from Japan, Australia and New Zealand |
+| 13351, 17916 kHz | HFDL, proved, with messages of the Auckland ground station and aircraft |
+| 1008 kHz | An AM carrier, measured 10 Hz low with no correction |
 
 ## RX-888 firmware
 

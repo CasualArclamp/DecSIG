@@ -263,8 +263,9 @@ impl Default for RtlSettings {
 
 /// Check what can be wrong without a dongle.
 pub fn check_settings(s: &RtlSettings) -> Result<()> {
-    if s.sample_rate != SAMPLE_RATE_HZ {
-        return Err(Error::Other(format!("RTL-SDR: DecSIG runs it at 2.048 MS/s only, not {:.3}", s.sample_rate as f64 / 1e6)));
+    // librtlsdr permits these, and above 2.4 MS/s the USB loses samples.
+    if !(900_001..=3_200_000).contains(&s.sample_rate) {
+        return Err(Error::Other(format!("the RTL-SDR has no rate of {:.3} MS/s", s.sample_rate as f64 / 1e6)));
     }
     check_freq(s.center_hz)?;
     if !(-200.0..=200.0).contains(&s.ppm) {

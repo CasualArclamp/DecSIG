@@ -16,12 +16,25 @@ pub const PATHS: [&str; 4] = ["Automatic", "Tuner", "Direct I", "Direct Q"];
 
 struct Bus(Vendor);
 
+impl Bus {
+    /// A Blog V4 on Windows refuses a write that is the first request after about 250 ms. It is
+    /// good again after one read. All requests are register values, thus a second one is safe.
+    fn again<T>(&self, f: impl Fn(&Vendor) -> Result<T>) -> decdab_core::Result<T> {
+        f(&self.0)
+            .or_else(|_| {
+                self.0.get(0, 0x2000, 0x0100, 1)?;
+                f(&self.0)
+            })
+            .map_err(Error::Other)
+    }
+}
+
 impl RtlBus for Bus {
     fn control_out(&mut self, value: u16, index: u16, data: &[u8]) -> decdab_core::Result<()> {
-        self.0.out(0, value, index, data).map_err(Error::Other)
+        self.again(|v| v.out(0, value, index, data))
     }
     fn control_in(&mut self, value: u16, index: u16, len: u16) -> decdab_core::Result<Vec<u8>> {
-        self.0.get(0, value, index, len).map_err(Error::Other)
+        self.again(|v| v.get(0, value, index, len))
     }
     fn sleep(&mut self, d: Duration) {
         std::thread::sleep(d);
