@@ -5,6 +5,9 @@ that receiver. DecSIG keeps the settings.
 
 - The band strip shows all that the receiver gets. The green box is the channel of the decoder.
 - Click or drag in the strip to tune. Turn the wheel to zoom.
+- Drag with the right button to move the band: the receiver gets a new centre. The green box
+  keeps its frequency while it is inside the band. The RX-888 always gives the full band, thus
+  only a zoomed view moves.
 - Use the frequency display for an exact frequency.
 - The coloured row shows the names of the bands (ITU table, amateur bands at their widest).
 - Auto prefers a signal from 2.5 kHz below to 3 kHz above the dial. With no signal there, it

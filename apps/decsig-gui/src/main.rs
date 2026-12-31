@@ -58,6 +58,7 @@ fn main() -> eframe::Result {
     // Test drags, "X0,Y0,X1,Y1" with ";" between them. "+" at the end keeps the button down.
     let drags = value("--drag").unwrap_or_default();
     let monitor = value("--monitor").and_then(|v| v.parse().ok());
+    let right = a.iter().any(|v| v == "--right");
     let history = a.iter().any(|v| v == "--history");
     let about = a.iter().any(|v| v == "--about");
     let list = a.iter().any(|v| v == "--receivers");
@@ -91,6 +92,7 @@ fn main() -> eframe::Result {
             let app = if history { app.history() } else { app };
             let mut app = app;
             app.test_drop = !drags.ends_with('+');
+            app.test_right = right;
             for d in drags.trim_end_matches('+').split(';') {
                 let v: Vec<f32> = d.split(',').filter_map(|v| v.parse().ok()).collect();
                 if let [a, b, c, d] = v[..] {

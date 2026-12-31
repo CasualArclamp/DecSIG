@@ -40,6 +40,19 @@ impl Picture {
     }
 }
 
+/// Move the values `bins` places down. The places with no value become 0.
+pub fn shift(row: &mut [f32], bins: i64) {
+    let n = row.len();
+    let k = (bins.unsigned_abs() as usize).min(n);
+    if bins >= 0 {
+        row.copy_within(k.., 0);
+        row[n - k..].fill(0.0);
+    } else {
+        row.copy_within(..n - k, k);
+        row[..k].fill(0.0);
+    }
+}
+
 /// The waterfall keeps the last rows at full resolution, and one ring texture.
 pub struct Waterfall {
     rows: VecDeque<Vec<f32>>,
@@ -72,6 +85,12 @@ impl Waterfall {
         *self = Self::new();
     }
 
+    /// The band of the rows moved up by `bins`: the old rows keep their frequencies.
+    pub fn shift(&mut self, bins: i64) {
+        self.rows.iter_mut().for_each(|r| shift(r, bins));
+        self.texture = None;
+    }
+
     /// The strongest bin under each pixel, or a mix of two bins when a bin is wider than a pixel.
     pub fn columns(row: &[f32], (a, b): (f64, f64), w: usize) -> Vec<f32> {
         let n = row.len() as f64;
@@ -86,6 +105,9 @@ impl Waterfall {
                     let (s, e) = (f.max(0.0) as usize, ((f + step).ceil().max(0.0) as usize).min(row.len()));
                     row.get(s..e).map_or(0.0, |v| v.iter().copied().fold(0.0, f32::max))
                 } else {
+                    if f < 0.0 || f >= n {
+                        return 0.0;
+                    }
                     let c = (f + step / 2.0 - 0.5).clamp(0.0, n - 1.001);
                     let (k, u) = (c as usize, c.fract() as f32);
                     row[k] * (1.0 - u) + row[k + 1] * u

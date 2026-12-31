@@ -76,6 +76,8 @@ pub struct BandView {
     /// The edges of the band, Hz.
     pub from: f64,
     pub to: f64,
+    /// The receiver always gives the same band: it has no centre to move.
+    pub fixed: bool,
     /// New since the last `take`: the power of equal parts of the band.
     pub rows: Vec<Vec<f32>>,
     pub controls: Vec<radio::Control>,
@@ -139,6 +141,8 @@ struct Shared {
     tune: Mutex<(Tune, u64)>,
     /// A new frequency for the receiver, kHz.
     dial: Mutex<Option<f64>>,
+    /// A new band centre for the receiver, Hz.
+    middle: Mutex<Option<f64>>,
     /// New values for the controls of the receiver.
     orders: Mutex<Vec<(String, f64)>>,
     stop: AtomicBool,
@@ -163,6 +167,7 @@ impl Live {
             near: matches!(source, Source::Radio { .. }),
             tune: Mutex::new((Tune { centre: 0.0, width: 8000.0, auto: true }, 0)),
             dial: Mutex::new(None),
+            middle: Mutex::new(None),
             orders: Mutex::new(vec![]),
             stop: AtomicBool::new(false),
         });
@@ -200,6 +205,11 @@ impl Live {
     /// Tune the receiver to a new frequency on the open connection. A KiwiSDR and a radio can do this.
     pub fn set_dial(&self, khz: f64) {
         *self.shared.dial.lock().unwrap() = Some(khz);
+    }
+
+    /// Move the band of a radio. The channel keeps its frequency while it is inside the band.
+    pub fn set_middle(&self, hz: f64) {
+        *self.shared.middle.lock().unwrap() = Some(hz);
     }
 
     /// Change a control of the radio.
@@ -454,6 +464,12 @@ fn place(hz: f64, rate: f64, span: f64, range: (f64, f64)) -> f64 {
     (hz - (0.15 * rate).max(0.75 * span).min(most)).clamp(range.0, range.1.max(range.0))
 }
 
+/// The channel after a move of the band centre: the same place, or the nearest one inside the band.
+fn keep_in(hz: f64, centre: f64, rate: f64, half: f64) -> f64 {
+    let most = (0.45 * rate - half).max(0.0);
+    hz.clamp(centre - most, centre + most)
+}
+
 fn run_radio(s: &Shared, o: &radio::Options, span: f64) -> Result<(), String> {
     // Two sources cannot use one receiver: a new source waits until the old one closed it.
     static ONE: Mutex<()> = Mutex::new(());
@@ -475,7 +491,7 @@ fn run_radio(s: &Shared, o: &radio::Options, span: f64) -> Result<(), String> {
         let mut v = s.view.lock().unwrap();
         (v.rate, v.iq, v.khz, v.status) = (out, true, Some(hz / 1000.0), "receiving".into());
         let (from, to) = edges(r.centre());
-        v.band = Some(BandView { name: r.name(), from, to, controls: r.controls(), ..Default::default() });
+        v.band = Some(BandView { name: r.name(), from, to, fixed: real, controls: r.controls(), ..Default::default() });
     }
     let mut p = Painter { next: out / ROWS_PER_SECOND, hop: out / ROWS_PER_SECOND };
     let (mut x, mut y, mut mean) = (vec![], vec![], C32::ZERO);
@@ -486,6 +502,17 @@ fn run_radio(s: &Shared, o: &radio::Options, span: f64) -> Result<(), String> {
             if !real && (hz - r.centre()).abs() + half > 0.45 * rate {
                 r.tune(place(hz, rate, out, r.range()))?;
                 w.reset();
+            }
+            moved(s, hz / 1000.0);
+        }
+        let middle = s.middle.lock().unwrap().take();
+        if let Some(c) = middle.filter(|_| !real) {
+            let (low, high) = r.range();
+            r.tune(c.clamp(low, high.max(low)))?;
+            w.reset();
+            let new = keep_in(hz, r.centre(), rate, half);
+            if new != hz {
+                hz = limit((new / 1000.0).round() * 1000.0);
             }
             moved(s, hz / 1000.0);
         }
@@ -1124,6 +1151,39 @@ mod tests {
     }
 
     /// A burst at the dial wins over a stronger carrier that is far from it.
+    #[test]
+    fn a_move_of_the_band_keeps_the_channel() {
+        // The channel is inside the new band.
+        assert_eq!(keep_in(9.0e6, 9.5e6, 2.048e6, 24e3), 9.0e6);
+        // The band leaves it: the channel goes with the edge.
+        assert!((keep_in(9.0e6, 12.0e6, 2.048e6, 24e3) - (12.0e6 - 897_600.0)).abs() < 1.0);
+        assert!((keep_in(9.0e6, 5.0e6, 2.048e6, 24e3) - (5.0e6 + 897_600.0)).abs() < 1.0);
+    }
+
+    #[test]
+    fn the_test_band_moves_on_request() {
+        // One second of a quiet mono recording, 48 kHz.
+        let mut wav = b"RIFF\x24\x77\x01\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0\x77\x01\0\x02\0\x10\0data\0\x77\x01\0".to_vec();
+        (0..48_000u32).for_each(|i| wav.extend(((i * 7919 % 200) as i16 - 100).to_le_bytes()));
+        let path = std::env::temp_dir().join(format!("decsig_test_{}.wav", std::process::id()));
+        std::fs::write(&path, wav).unwrap();
+        let file = Some(path.clone());
+        let options = radio::Options { model: radio::Model::Test, hz: 9e6, rate: 2.048e6, address: String::new(), file, converter: 0.0 };
+        let l = Live::start(Source::Radio { options, span: 48e3 }, 1.0);
+        let wait = |want: &dyn Fn(&View1) -> bool| {
+            (0..400).any(|_| {
+                std::thread::sleep(Duration::from_millis(10));
+                want(&l.view())
+            })
+        };
+        assert!(wait(&|v| v.band.as_ref().is_some_and(|b| !b.rows.is_empty())), "{}", l.view().status);
+        l.set_middle(9.3e6);
+        assert!(wait(&|v| v.band.as_ref().is_some_and(|b| ((b.from + b.to) / 2.0 - 9.3e6).abs() < 1.0) && v.khz == Some(9000.0)));
+        l.set_middle(12e6);
+        assert!(wait(&|v| v.khz.is_some_and(|k| k > 11_000.0)));
+        let _ = std::fs::remove_file(path);
+    }
+
     #[test]
     fn a_radio_prefers_the_signal_at_the_dial() {
         const RATE: f64 = 48_000.0;

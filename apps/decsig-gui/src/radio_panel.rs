@@ -4,10 +4,10 @@
 use crate::app::title;
 use crate::bands;
 use crate::look::{AXIS, BAD, DIM, FILL, GOOD, HEAD, TEXT, TRACE, WELL, font};
-use crate::views::{Picture, Waterfall, snap};
+use crate::views::{Picture, Waterfall, shift, snap};
 use decsig_engine::live::radio::{Control, Kind, Model, Options, connected};
 use decsig_engine::live::{BandView, Live, SPANS, Source};
-use eframe::egui::{self, Align2, Color32, ColorImage, Rect, RichText, Sense, Stroke, Ui, pos2, vec2};
+use eframe::egui::{self, Align2, Color32, ColorImage, PointerButton, Rect, RichText, Sense, Stroke, Ui, pos2, vec2};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, channel};
 
@@ -47,7 +47,32 @@ pub struct Radio {
     mean: Vec<f32>,
     waterfall: Waterfall,
     trace: Picture,
+    fixed: bool,
+    /// The right button moves the band.
+    pull: Option<Pull>,
 }
+
+/// A move of the band with the right button.
+struct Pull {
+    /// The frequency under the pointer at the start, Hz.
+    at: f64,
+    /// The band centre that the pointer asks for, Hz.
+    centre: f64,
+    /// The last centre that the receiver got, and the time.
+    sent: (f64, f64),
+    held: bool,
+}
+
+/// What the user did in the band strip.
+pub enum Move {
+    /// A new frequency for the channel, Hz.
+    Dial(f64),
+    /// A new centre for the band, Hz.
+    Middle(f64),
+}
+
+/// Seconds between two moves of the receiver.
+const PAUSE: f64 = 0.25;
 
 fn rate_text(r: f64) -> String {
     let m = r / 1e6;
@@ -82,6 +107,8 @@ impl Radio {
             mean: vec![],
             waterfall: Waterfall::new(),
             trace: Picture::default(),
+            fixed: false,
+            pull: None,
         };
         if save && let Some(t) = file().and_then(|p| std::fs::read_to_string(p).ok()) {
             r.read(&t);
@@ -155,7 +182,7 @@ impl Radio {
         self.rows.clear();
         self.mean.clear();
         self.waterfall = Waterfall::new();
-        (self.edges, self.part, self.lost) = ((0.0, 0.0), (0.0, 1.0), 0);
+        (self.edges, self.part, self.lost, self.pull) = ((0.0, 0.0), (0.0, 1.0), 0, None);
         (self.name, self.controls) = (String::new(), vec![]);
         if let Some(l) = live {
             for (k, v) in &self.kept {
@@ -168,11 +195,21 @@ impl Radio {
     }
 
     pub fn take(&mut self, b: &mut BandView) {
+        self.fixed = b.fixed;
         if self.edges != (b.from, b.to) {
+            let (old, wide) = (self.edges, b.to - b.from);
             self.edges = (b.from, b.to);
             self.rows.clear();
-            self.mean.clear();
-            self.waterfall = Waterfall::new();
+            let same = wide > 0.0 && ((old.1 - old.0) / wide - 1.0).abs() < 1e-6;
+            if same && (b.from - old.0).abs() < wide {
+                // The same width at a different place: the common part stays on show.
+                let bins = ((b.from - old.0) / wide * self.mean.len() as f64).round() as i64;
+                shift(&mut self.mean, bins);
+                self.waterfall.shift(bins);
+            } else {
+                self.mean.clear();
+                self.waterfall = Waterfall::new();
+            }
         }
         self.rows.append(&mut b.rows);
         if self.controls != b.controls {
@@ -182,8 +219,8 @@ impl Radio {
         self.lost = b.lost;
     }
 
-    /// The band strip. Gives a new frequency, Hz.
-    pub fn strip(&mut self, ui: &mut Ui, rect: Rect, khz: Option<f64>, rate: f64) -> Option<f64> {
+    /// The band strip.
+    pub fn strip(&mut self, ui: &mut Ui, rect: Rect, khz: Option<f64>, rate: f64) -> Option<Move> {
         // The band names and the scale are below the picture.
         let (names, scale) = (13.0, 14.0);
         let pic = Rect::from_min_max(rect.min, pos2(rect.right(), rect.bottom() - names - scale));
@@ -196,8 +233,12 @@ impl Radio {
             }
         }
         let rows = std::mem::take(&mut self.rows);
-        self.waterfall.show(ui, low, self.part, rows);
-        self.spectrum(ui, top);
+        // The picture follows the pointer at once. The receiver comes a moment later.
+        let late =
+            self.pull.as_ref().map_or(0.0, |p| (p.centre - (self.edges.0 + self.edges.1) / 2.0) / (self.edges.1 - self.edges.0).max(1.0));
+        let part = (self.part.0 + late, self.part.1 + late);
+        self.waterfall.show(ui, low, part, rows);
+        self.spectrum(ui, top, part);
         let p = ui.painter_at(rect);
         let row = Rect::from_x_y_ranges(rect.x_range(), pic.bottom()..=pic.bottom() + names);
         let (from, to) = self.edges;
@@ -207,7 +248,7 @@ impl Radio {
             title(&p, pic, "BAND");
             return None;
         }
-        let (a, b) = self.part;
+        let (a, b) = part;
         let wide = (b - a) * (to - from);
         let hz = |x: f32| from + (to - from) * a + wide * f64::from((x - pic.left()) / pic.width());
         let x_of = |f: f64| pic.left() + ((f - hz(pic.left())) / wide) as f32 * pic.width();
@@ -251,6 +292,7 @@ impl Radio {
             p.text(pic.right_top() + vec2(-5.0, 2.0), Align2::RIGHT_TOP, format!("{name}{khz:.0} kHz"), font(11.0), Color32::WHITE);
             let wheel = ui.input(|i| i.smooth_scroll_delta().y);
             if wheel != 0.0 {
+                let (a, b) = self.part;
                 let at = a + (b - a) * f64::from((q.x - pic.left()) / pic.width());
                 let least = 400.0 / self.mean.len().max(400) as f64;
                 let w = ((b - a) * (-f64::from(wheel) / 200.0).exp()).clamp(least, 1.0);
@@ -258,19 +300,60 @@ impl Radio {
                 self.part = (s, s + w);
             }
         }
-        let q = hit.interact_pointer_pos().filter(|_| hit.clicked() || hit.dragged())?;
+        if let Some(m) = self.pull(ui, &hit, &hz) {
+            return Some(m);
+        }
+        let left = hit.clicked() || hit.dragged_by(PointerButton::Primary);
+        let q = hit.interact_pointer_pos().filter(|_| left)?;
         // One pixel is usually wider than 1 kHz.
-        Some((hz(q.x.clamp(pic.left(), pic.right())) / 1000.0).round().max(1.0) * 1000.0)
+        Some(Move::Dial((hz(q.x.clamp(pic.left(), pic.right())) / 1000.0).round().max(1.0) * 1000.0))
+    }
+
+    /// The right button takes the band and moves it. `hz` gives the frequency at a place.
+    fn pull(&mut self, ui: &Ui, hit: &egui::Response, hz: &dyn Fn(f32) -> f64) -> Option<Move> {
+        let (from, to) = self.edges;
+        let (now, middle) = (ui.input(|i| i.time), (from + to) / 2.0);
+        if hit.drag_started_by(PointerButton::Secondary)
+            && let Some(q) = ui.input(|i| i.pointer.press_origin())
+        {
+            let centre = self.pull.as_ref().map_or(middle, |p| p.centre);
+            self.pull = Some(Pull { at: hz(q.x), centre, sent: (middle, f64::NEG_INFINITY), held: true });
+        }
+        let p = self.pull.as_mut()?;
+        ui.ctx().request_repaint();
+        p.held = hit.dragged_by(PointerButton::Secondary);
+        if let Some(q) = hit.interact_pointer_pos().filter(|_| p.held) {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+            let step = p.at - hz(q.x);
+            if self.fixed {
+                // This receiver has no centre to move: only the zoomed part moves.
+                let (a, b) = self.part;
+                let s = (a + step / (to - from)).clamp(0.0, 1.0 - (b - a));
+                self.part = (s, s + b - a);
+                return None;
+            }
+            p.centre = (p.centre + step).max(0.0);
+        }
+        let news = !self.fixed && (p.centre - p.sent.0).abs() > 500.0;
+        if news && now - p.sent.1 > PAUSE {
+            p.sent = (p.centre, now);
+            return Some(Move::Middle(p.centre));
+        }
+        // The receiver is there, or it cannot go there.
+        if !p.held && !news && ((p.centre - middle).abs() < 1000.0 || now - p.sent.1 > 1.0) {
+            self.pull = None;
+        }
+        None
     }
 
     /// The mean spectrum over the waterfall, one column for each pixel.
-    fn spectrum(&mut self, ui: &Ui, rect: Rect) {
+    fn spectrum(&mut self, ui: &Ui, rect: Rect, part: (f64, f64)) {
         let (rect, [w, h]) = snap(ui.ctx(), rect);
         let mut img = ColorImage::filled([w, h], WELL);
         for y in [h / 3, h * 2 / 3] {
             img.pixels[y * w..(y + 1) * w].fill(AXIS);
         }
-        let v = Waterfall::columns(&self.mean, self.part, w);
+        let v = Waterfall::columns(&self.mean, part, w);
         let (lo, hi) = self.waterfall.range;
         let y = |p: f32| {
             let t = (10.0 * p.max(1e-20).log10() - lo) / (hi - lo).max(1.0);

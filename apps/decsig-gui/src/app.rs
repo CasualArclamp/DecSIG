@@ -61,7 +61,7 @@ use crate::aircraft::Aircraft;
 use crate::freq_display;
 use crate::history::History;
 use crate::look::PANEL;
-use crate::radio_panel::Radio;
+use crate::radio_panel::{Move, Radio};
 
 const DIAL_HEIGHT: f32 = 26.0;
 
@@ -239,6 +239,8 @@ pub struct App {
     pub test_drags: Vec<(egui::Pos2, egui::Pos2)>,
     /// Let the button go at the end of the last drag.
     pub test_drop: bool,
+    /// The drags use the right button.
+    pub test_right: bool,
     test_step: u32,
     /// Points that wait for their time, and points on show.
     wait: VecDeque<Point>,
@@ -313,6 +315,7 @@ impl App {
             band: None,
             test_drags: vec![],
             test_drop: true,
+            test_right: false,
             test_step: 0,
             wait: VecDeque::new(),
             dots: VecDeque::new(),
@@ -445,6 +448,9 @@ impl App {
         }
         if self.khz.is_some() && self.khz != v.khz {
             // The receiver has a new frequency: the old rows have a different scale.
+            if let (true, None, Some(k)) = (self.radio.on, self.dial_at, v.khz) {
+                self.dial = k * 1000.0;
+            }
             self.waterfall.clear();
             self.view = None;
             self.band = None;
@@ -1372,7 +1378,7 @@ impl eframe::App for App {
         let at = |k: u32| a + (b - a) * (k.min(40) as f32 / 40.0);
         let button = |pos, pressed| egui::Event::PointerButton {
             pos,
-            button: egui::PointerButton::Primary,
+            button: if self.test_right { egui::PointerButton::Secondary } else { egui::PointerButton::Primary },
             pressed,
             modifiers: egui::Modifiers::NONE,
         };
@@ -1441,9 +1447,15 @@ impl eframe::App for App {
             let mut top = cell(0, 3, 0);
             if self.radio.on && self.live.is_some() && !self.failed {
                 let (strip, rest) = top.split_top_bottom_at_y((top.top() + (top.height() * 0.40).clamp(85.0, 163.0)).round());
-                if let Some(hz) = self.radio.strip(ui, strip.with_max_y(strip.bottom() - gap), self.khz, self.rate) {
+                match self.radio.strip(ui, strip.with_max_y(strip.bottom() - gap), self.khz, self.rate) {
                     // The receiver gets it after a short pause, as from the frequency display.
-                    (self.dial, self.dial_at) = (hz, Some(time));
+                    Some(Move::Dial(hz)) => (self.dial, self.dial_at) = (hz, Some(time)),
+                    Some(Move::Middle(hz)) => {
+                        if let Some(l) = &self.live {
+                            l.set_middle(hz);
+                        }
+                    }
+                    None => {}
                 }
                 top = rest;
             }
