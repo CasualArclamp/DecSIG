@@ -257,7 +257,9 @@ pub struct App {
     reader: Reader,
     /// Bits in one frame of the mode, for the raster.
     frame: usize,
-    rows: VecDeque<Vec<u8>>,
+    page: decsig_modes::fax::Page,
+    /// The page length and the size of the drawn picture.
+    fax_at: (usize, [usize; 2]),
     p_dots: Picture,
     p_bits: Picture,
     p_fax: Picture,
@@ -327,7 +329,8 @@ impl App {
             show: Show::Decoder,
             reader: Reader::new(),
             frame: 0,
-            rows: VecDeque::new(),
+            page: Default::default(),
+            fax_at: Default::default(),
             p_dots: Picture::default(),
             p_bits: Picture::default(),
             p_fax: Picture::default(),
@@ -430,7 +433,8 @@ impl App {
         self.bits.clear();
         self.data.clear();
         self.reader.clear();
-        self.rows.clear();
+        self.page.clear();
+        self.fax_at = Default::default();
         self.frame = 0;
     }
 
@@ -517,10 +521,9 @@ impl App {
             }
             Out::Plane(p) => self.aircraft.fleet.add(i.t, &p),
             Out::Row(r) => {
-                self.rows.push_back(r);
-                if self.rows.len() > 1200 {
-                    self.rows.pop_front();
-                }
+                self.page.push(r);
+                // A full page keeps its length.
+                self.fax_at = Default::default();
             }
         }
         if self.text.len() > 20_000 {
@@ -954,15 +957,17 @@ impl App {
                 }
             }
             Some(View::Picture) => {
-                title_text = "PICTURE";
-                let n = self.rows.len();
-                for y in 0..h {
-                    // The newest line is at the bottom.
-                    let Some(row) = (n + y).checked_sub(h).and_then(|i| self.rows.get(i)) else { continue };
-                    for x in 0..w {
-                        let (a, b) = (x * row.len() / w, ((x + 1) * row.len() / w).max(x * row.len() / w + 1));
-                        let s: u32 = row[a..b.min(row.len())].iter().map(|v| u32::from(*v)).sum();
-                        d.image.pixels[y * w + x] = Color32::from_gray((s / (b.min(row.len()) - a).max(1) as u32) as u8);
+                title_text = "NEWEST LINE: WHITE AT THE TOP";
+                let top = 20.0 * k;
+                let room = h as f32 - top;
+                for t in [0.1f32, 0.9] {
+                    d.hline((top + room * t) as usize, AXIS);
+                }
+                if let Some(row) = self.page.len().checked_sub(1).and_then(|i| self.page.row(i)) {
+                    let place =
+                        |i: usize, v: u8| ((i as f32 + 0.5) / row.len() as f32 * w as f32, top + room * (0.9 - 0.8 * f32::from(v) / 255.0));
+                    for (i, v) in row.windows(2).enumerate() {
+                        d.line(place(i, v[0]), place(i + 1, v[1]));
                     }
                 }
             }
@@ -1092,7 +1097,7 @@ impl App {
         p.rect_filled(rect, 0.0, WELL);
         let inner = Rect::from_min_max(rect.min + vec2(4.0, 18.0), rect.max - vec2(4.0, 3.0));
         let (r, [w, h]) = snap(ui.ctx(), inner);
-        let mut note = String::new();
+        let (mut name, mut note) = ("BIT RASTER", String::new());
         let report = self.report.clone();
         if let Some(m) = report.as_ref().and_then(|r| r.found.as_ref()).and_then(|f| f.map.as_ref()) {
             return self.paths(ui, rect, r, [w, h], m);
@@ -1112,17 +1117,18 @@ impl App {
             }
             self.p_bits.show(ui, r, img);
             note = format!("{} bits a row, one frame", self.frame);
-        } else if !self.rows.is_empty() {
-            let mut img = ColorImage::filled([w, h], WELL);
-            let n = self.rows.len();
-            for y in 0..h.min(n) {
-                let row = &self.rows[n.saturating_sub(h) + y];
-                for x in 0..w.min(row.len()) {
-                    img.pixels[y * w + x] = Color32::from_gray(row[x]);
-                }
+        } else if !self.page.is_empty() {
+            let at = (self.page.len(), [w, h]);
+            if self.fax_at != at {
+                self.fax_at = at;
+                let (grey, used) = self.page.image(w, h);
+                let mut img = ColorImage::filled([w, h], WELL);
+                img.pixels[..w * used].iter_mut().zip(&grey).for_each(|(p, v)| *p = Color32::from_gray(*v));
+                self.p_fax.set(ui, img);
             }
-            self.p_fax.show(ui, r, img);
-            note = format!("{n} picture lines");
+            self.p_fax.draw(ui, r);
+            name = "PICTURE";
+            note = format!("{} lines, {}", at.0, self.page.note());
         } else {
             p.text(
                 inner.center(),
@@ -1132,7 +1138,7 @@ impl App {
                 DIM,
             );
         }
-        title(&p, rect, "BIT RASTER");
+        title(&p, rect, name);
         p.text(rect.right_top() + vec2(-5.0, 2.0), Align2::RIGHT_TOP, note, font(10.0), DIM);
     }
 
@@ -1248,7 +1254,7 @@ impl App {
         } else if coded {
             note = "The data of this mode is coded or encrypted. The bit raster shows the raw bits.".into();
         } else if self.text.is_empty() {
-            note = if self.rows.is_empty() { "No output yet" } else { "The picture is in the views at the left" }.into();
+            note = if self.page.is_empty() { "No output yet" } else { "The picture is in the view at the left" }.into();
         }
         let text = if read && !bits.is_empty() { &self.reader.text } else { &self.text };
         if copy {

@@ -3,6 +3,7 @@
 
 use crate::{Found, Item, Out, View};
 use decsig_dsp::{C32, FS, Rng, cis, lowpass, spec};
+use std::collections::VecDeque;
 use std::f64::consts::TAU;
 
 /// Points in one line of the picture.
@@ -113,4 +114,256 @@ pub fn test(x: &[C32]) -> Option<Found> {
         points: vec![],
         items,
     })
+}
+
+/// Lines that a page keeps: two charts.
+const KEEP: usize = 3000;
+/// Lines of one check for the phasing signal.
+const PHASING: usize = 12;
+/// Lines that the search for the margin needs. With fewer lines, a white area looks the same.
+const ENOUGH: usize = 200;
+
+/// A part of the page with one left edge.
+struct Part {
+    from: usize,
+    /// The point of the raw line where the picture starts.
+    edge: Option<usize>,
+    /// From the phasing signal, so it is exact.
+    sure: bool,
+}
+
+/// The lines of a picture with their left edge in place.
+///
+/// The phasing signal before a chart gives the edge. Without it, the edge is the middle of the
+/// widest margin: the points that stay white in all lines.
+#[derive(Default)]
+pub struct Page {
+    rows: VecDeque<Vec<u8>>,
+    parts: Vec<Part>,
+    /// Lines with a dark point, for each point of the line, in the last part.
+    dark: Vec<usize>,
+}
+
+impl Page {
+    pub fn clear(&mut self) {
+        *self = Self::default();
+    }
+
+    pub fn len(&self) -> usize {
+        self.rows.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.rows.is_empty()
+    }
+
+    /// Where the left edge of the newest lines comes from.
+    pub fn note(&self) -> &'static str {
+        match self.parts.last() {
+            Some(p) if p.sure => "left edge from the phasing signal",
+            Some(p) if p.edge.is_some() => "left edge from the margin",
+            _ => "left edge not known yet",
+        }
+    }
+
+    pub fn push(&mut self, row: Vec<u8>) {
+        if row.is_empty() {
+            return;
+        }
+        if self.rows.front().is_some_and(|r| r.len() != row.len()) {
+            self.clear();
+        }
+        if self.parts.is_empty() {
+            self.parts.push(Part { from: 0, edge: None, sure: false });
+            self.dark = vec![0; row.len()];
+        }
+        self.dark.iter_mut().zip(&row).for_each(|(n, v)| *n += usize::from(*v < 127));
+        self.rows.push_back(row);
+        let n = self.rows.len();
+        let last = &self.parts[self.parts.len() - 1];
+        let (from, old, sure) = (last.from, last.edge, last.sure);
+        if let Some(edge) = self.phasing() {
+            let start = n - PHASING;
+            if sure && start < from + 100 {
+                // The same phasing signal goes on.
+            } else {
+                self.parts.retain(|p| p.from < start);
+                self.parts.push(Part { from: start, edge: Some(edge), sure: true });
+                self.dark.fill(0);
+            }
+        } else if !sure
+            && (n - from).is_multiple_of(20)
+            && n - from >= ENOUGH
+            && let Some(edge) = self.margin(n - from)
+        {
+            // A small change is not worth a jump of the picture.
+            let wide = self.dark.len();
+            let near = old.is_some_and(|o| {
+                let d = (edge + wide - o) % wide;
+                d.min(wide - d) < wide / 50
+            });
+            if !near && let Some(p) = self.parts.last_mut() {
+                p.edge = Some(edge);
+            }
+        }
+        if self.rows.len() > KEEP {
+            if self.parts.len() == 1
+                && let Some(old) = self.rows.front()
+            {
+                self.dark.iter_mut().zip(old).for_each(|(n, v)| *n = n.saturating_sub(usize::from(*v < 127)));
+            }
+            self.rows.pop_front();
+            self.parts.iter_mut().for_each(|p| p.from = p.from.saturating_sub(1));
+            while self.parts.get(1).is_some_and(|p| p.from == 0) {
+                self.parts.remove(0);
+            }
+        }
+    }
+
+    /// The edge of a line of the page, and the line.
+    fn at(&self, i: usize) -> Option<(usize, &[u8])> {
+        let edge = self.parts.iter().rev().find(|p| p.from <= i).and_then(|p| p.edge).unwrap_or(0);
+        self.rows.get(i).map(|r| (edge, r.as_slice()))
+    }
+
+    /// A line from its left edge.
+    pub fn row(&self, i: usize) -> Option<Vec<u8>> {
+        self.at(i).map(|(e, r)| r[e..].iter().chain(&r[..e]).copied().collect())
+    }
+
+    /// The end of the page in `w` x `h` pixels, with the true proportions of a chart (index of
+    /// cooperation 576: a line is 1810 times longer than high). Returns the grey levels and the
+    /// number of pixel lines in use. The newest line is at the bottom of them.
+    pub fn image(&self, w: usize, h: usize) -> (Vec<u8>, usize) {
+        let wide = self.dark.len();
+        if wide == 0 || w == 0 {
+            return (vec![], 0);
+        }
+        // Lines of the page for each pixel line.
+        let step = std::f64::consts::PI * 576.0 / w as f64;
+        let used = ((self.rows.len() as f64 / step).ceil() as usize).min(h);
+        let mut out = vec![0; w * used];
+        let mut sum = vec![0f32; wide];
+        for y in 0..used {
+            let end = self.rows.len() as f64 - (used - 1 - y) as f64 * step;
+            let b = (end.ceil() as usize).clamp(1, self.rows.len());
+            let a = ((end - step).max(0.0) as usize).min(b - 1);
+            sum.fill(0.0);
+            for (e, r) in (a..b).filter_map(|i| self.at(i)) {
+                sum.iter_mut().zip(r[e..].iter().chain(&r[..e])).for_each(|(s, v)| *s += f32::from(*v));
+            }
+            let part = 1.0 / (b - a) as f32;
+            for (x, v) in out[y * w..][..w].iter_mut().enumerate() {
+                let (f, g) = (x as f32 * wide as f32 / w as f32, (x + 1) as f32 * wide as f32 / w as f32);
+                *v = if w < wide {
+                    let c = &sum[f as usize..(g.ceil() as usize).min(wide)];
+                    c.iter().sum::<f32>() * part / c.len() as f32
+                } else {
+                    let c = ((f + g) / 2.0 - 0.5).clamp(0.0, wide as f32 - 1.0);
+                    let (k, u) = (c as usize, c.fract());
+                    (sum[k] * (1.0 - u) + sum[(k + 1).min(wide - 1)] * u) * part
+                } as u8;
+            }
+        }
+        (out, used)
+    }
+
+    /// The phasing signal: each line is black with a short white pulse, or the opposite.
+    fn phasing(&self) -> Option<usize> {
+        let first = self.rows.len().checked_sub(PHASING)?;
+        let wide = self.dark.len();
+        let mut white = vec![0usize; wide];
+        for r in self.rows.range(first..) {
+            white.iter_mut().zip(r).for_each(|(n, v)| *n += usize::from(*v >= 127));
+        }
+        [false, true].into_iter().find_map(|turn| {
+            let count = |n: usize| if turn { PHASING - n } else { n };
+            let (long, middle) = longest(wide, |i| count(white[i]) * 10 >= PHASING * 8);
+            // The other points must be clean: a chart has lines there.
+            let rest: usize = (0..wide).filter(|i| (i + wide - middle + long) % wide > 2 * long).map(|i| count(white[i])).sum();
+            ((wide * 3 / 100..=wide * 8 / 100).contains(&long) && rest * 20 < wide * PHASING).then_some(middle)
+        })
+    }
+
+    /// The middle of the widest white margin in the last `lines` lines.
+    fn margin(&self, lines: usize) -> Option<usize> {
+        let wide = self.dark.len();
+        let (long, middle) = longest(wide, |i| self.dark[i] * 50 < lines);
+        // An empty page has no edge.
+        (wide / 50..wide * 7 / 10).contains(&long).then_some(middle)
+    }
+}
+
+/// The longest run of a rule on a circle: its length and its middle.
+fn longest(n: usize, rule: impl Fn(usize) -> bool) -> (usize, usize) {
+    let (mut run, mut best) = (0, (0, 0));
+    for i in 0..2 * n {
+        run = if rule(i % n) { run + 1 } else { 0 };
+        if run > best.0 && run <= n {
+            best = (run, (i + n - run / 2) % n);
+        }
+    }
+    best
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A line of a chart that starts at point `at` of the raw line.
+    fn chart(r: &mut Rng, at: usize, k: usize) -> Vec<u8> {
+        let mut v = vec![230u8; WIDTH];
+        for c in 0..9 {
+            let x = 40 + c * 92 + (r.unit() * 6.0) as usize + (k * (c + 3) / 9) % 80;
+            (x..x + 3).for_each(|x| v[(x.min(WIDTH - 25) + at) % WIDTH] = 20);
+        }
+        v
+    }
+
+    fn far(a: usize, b: usize) -> usize {
+        let d = (a + WIDTH - b) % WIDTH;
+        d.min(WIDTH - d)
+    }
+
+    #[test]
+    fn the_margin_gives_the_edge_of_a_late_start() {
+        let mut r = Rng::new(3);
+        let mut p = Page::default();
+        (0..190).for_each(|k| p.push(chart(&mut r, 600, k)));
+        assert!(p.parts[0].edge.is_none());
+        (190..600).for_each(|k| p.push(chart(&mut r, 600, k)));
+        let e = p.parts[0].edge.unwrap();
+        assert!(far(e, 600) < 30, "{e}");
+        assert!(!p.parts[0].sure);
+    }
+
+    #[test]
+    fn the_phasing_signal_starts_a_new_part() {
+        let mut r = Rng::new(4);
+        for turn in [false, true] {
+            let mut p = Page::default();
+            (0..300).for_each(|k| p.push(chart(&mut r, 600, k)));
+            for _ in 0..60 {
+                p.push((0..WIDTH).map(|i| if ((100..145).contains(&i)) != turn { 240 } else { 10 }).collect());
+            }
+            (0..300).for_each(|k| p.push(chart(&mut r, 122, k)));
+            assert_eq!(p.parts.len(), 2);
+            assert!(p.parts[1].sure && far(p.parts[1].edge.unwrap(), 122) < 4 && p.parts[1].from.abs_diff(300) < 4);
+            assert!(far(p.parts[0].edge.unwrap(), 600) < 30);
+            // The first part leaves the page when it is full.
+            (0..KEEP).for_each(|k| p.push(chart(&mut r, 122, k)));
+            assert!(p.len() == KEEP && p.parts.len() == 1 && p.parts[0].sure);
+        }
+    }
+
+    #[test]
+    fn the_image_has_the_proportions_of_a_chart() {
+        let mut p = Page::default();
+        (0..905).for_each(|k| p.push(vec![if k == 904 { 0 } else { 200 }; WIDTH]));
+        let (v, used) = p.image(905, 1000);
+        assert!((450..=453).contains(&used), "{used}");
+        assert_eq!(v.len(), 905 * used);
+        assert!(v[0] == 200 && v[905 * used - 1] < 150);
+        assert_eq!(p.image(300, 40).1, 40);
+    }
 }

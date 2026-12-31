@@ -522,3 +522,16 @@ Number of correct names in 6 runs of generated signals. No run gave a wrong name
 - DecSIG reads only the 3 kHz form of STANAG 5069. The clip is a generated signal.
 - The output is raw bits. DecSIG does not decrypt.
 - Mains hum no longer gives false text. A short pattern that repeats is not text.
+
+## Weather fax picture
+
+The window puts the left edge of a chart in its place:
+
+- The phasing signal before a chart gives the exact edge.
+- After a late start, the edge is the middle of the widest white margin. This needs 200 lines,
+  which is 100 seconds at 120 lines a minute.
+
+The check used one recording of 10 minutes with a full chart. The margin was 2 to 7 points of
+900 from the phasing signal. A chart with no margin can get a wrong edge.
+
+The picture uses the proportions of index of cooperation 576, the usual value.
