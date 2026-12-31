@@ -140,8 +140,16 @@ fn find(x: &[C32], k: &Kind) -> Option<Found> {
     let spread = good.iter().map(|v| v.v.norm_sqr().powi(2)).sum::<f32>() / good.len().max(1) as f32 / (power * power).max(1e-9);
     let db = snr(&open);
     let noise = 10f32.powf(-db / 10.0) / power.max(1e-3);
-    let qam = db > 12.0 && spread > 1.2 + 2.5 * noise;
-    let set = if qam { Set::Psk(0) } else { psk_set(&open) };
+    // XSL has QPSK data at all times. A guess from a weak signal can be wrong.
+    let xsl = k.id == "xsl";
+    let qam = !xsl && db > 12.0 && spread > 1.2 + 2.5 * noise;
+    let set = if xsl {
+        Set::Psk(2)
+    } else if qam {
+        Set::Psk(0)
+    } else {
+        psk_set(&open)
+    };
     let out = if qam { open } else { equalise(&z, begin(from), &slots, set, learn) };
     let time = |i: usize| (begin(from) as f64 + 2.0 * i as f64) * (1.0 + slip) / (2.0 * k.baud);
     let points = out.iter().filter(|v| v.data).map(|v| Point { t: time(v.k), v: v.v }).collect();
