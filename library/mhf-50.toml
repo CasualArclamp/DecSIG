@@ -1,0 +1,8 @@
+name = "Saab Grintek MHF-50"
+group = "Military and diplomatic"
+modulation = "MFSK"
+width_hz = 2200
+baud = [54.35]
+users = "South African Navy"
+description = "33 tones, 65 Hz apart. An RTTY part and an FSK part come first."
+wiki = "https://www.sigidwiki.com/wiki/Saab_Grintek_MHF-50_MFSK_Modem"

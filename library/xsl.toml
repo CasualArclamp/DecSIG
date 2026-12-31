@@ -1,0 +1,9 @@
+name = "Japanese Slot Machine (XSL)"
+group = "Military and diplomatic"
+modulation = "PSK"
+width_hz = 1900
+baud = [1500.0]
+frame_ms = 93.333
+users = "Japan Maritime Self-Defense Force"
+description = "Fleet broadcast from Ichihara. A frame has 28 known symbols and 112 data symbols. The idle signal sounds like a slot machine."
+wiki = "https://www.sigidwiki.com/wiki/Japanese_Slot_Machine_(XSL)"

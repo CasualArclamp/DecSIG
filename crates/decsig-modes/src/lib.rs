@@ -28,10 +28,13 @@ pub mod link11;
 pub mod link22;
 pub mod m110a;
 pub mod mfsk;
+pub mod milfsk;
 pub mod ofdm;
 pub mod packet;
 pub mod packet_radio;
+pub mod panther;
 pub mod parallel;
+pub mod probe;
 pub mod psk31;
 pub mod radar;
 pub mod rls;
@@ -143,6 +146,13 @@ pub fn all() -> &'static [Mode] {
         Mode { id: "ale-3g", width: 2750.0, seconds: 2.0, generate: ale3g::generate, test: ale3g::test },
         Mode { id: "ale-4g", width: 2900.0, seconds: 2.0, generate: ale4g::generate, test: ale4g::test },
         Mode { id: "link-22", width: 2900.0, seconds: 1.5, generate: link22::generate, test: link22::test },
+        Mode { id: "xsl", width: 2100.0, seconds: 3.0, generate: probe::xsl, test: probe::test_xsl },
+        Mode { id: "stanag-5069", width: 2900.0, seconds: 4.0, generate: probe::s5069, test: probe::test_5069 },
+        Mode { id: "panther-h", width: 2900.0, seconds: 4.0, generate: panther::generate, test: panther::test },
+        Mode { id: "codan-16", width: 3300.0, seconds: 4.0, generate: parallel::generate_codan, test: parallel::test_codan },
+        Mode { id: "jpn-fsk-8", width: 2600.0, seconds: 4.0, generate: milfsk::japan8, test: milfsk::test_japan8 },
+        Mode { id: "yakhta", width: 400.0, seconds: 8.0, generate: milfsk::yakhta, test: milfsk::test_yakhta },
+        Mode { id: "ru-fsk-7k", width: 120.0, seconds: 8.0, generate: milfsk::slow7k, test: milfsk::test_slow7k },
         Mode { id: "link-11-slew", width: 2750.0, seconds: 1.0, generate: link11::generate_slew, test: link11::test_slew },
         Mode { id: "link-11-clew", width: 2750.0, seconds: 3.0, generate: link11::generate_clew, test: link11::test_clew },
         Mode { id: "cis-1200", width: 1600.0, seconds: 3.0, generate: cis::generate_1200, test: cis::test_1200 },
@@ -159,6 +169,8 @@ pub fn all() -> &'static [Mode] {
         Mode { id: "cis-mfsk-20", width: 900.0, seconds: 8.0, generate: mfsk::mfsk20, test: mfsk::test_20 },
         Mode { id: "cis-mfsk-21-13", width: 3200.0, seconds: 6.0, generate: mfsk::mfsk21, test: mfsk::test_21 },
         Mode { id: "cis-mfsk-68", width: 3300.0, seconds: 5.0, generate: mfsk::mfsk68, test: mfsk::test_68 },
+        Mode { id: "chinese-64", width: 2700.0, seconds: 6.0, generate: mfsk::chinese64, test: mfsk::test_chinese },
+        Mode { id: "mhf-50", width: 2400.0, seconds: 6.0, generate: mfsk::mhf50, test: mfsk::test_mhf },
         Mode { id: "crowd36", width: 1500.0, seconds: 8.0, generate: mfsk::crowd36, test: mfsk::test_crowd },
         Mode { id: "cis-16", width: 2700.0, seconds: 5.0, generate: ofdm::cis16, test: ofdm::test_16 },
         Mode { id: "cis-11", width: 1000.0, seconds: 6.0, generate: cisfsk::cis11, test: cisfsk::test_11 },

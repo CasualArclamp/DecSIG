@@ -366,14 +366,29 @@ pub fn strings(b: &[u8]) -> Vec<Hit> {
     // One string for each place: the strongest reading.
     let mut keep: Vec<Hit> = vec![];
     for h in hits {
+        if round_and_round(&b[h.at..(h.at + h.bits).min(b.len())]) && marks(&h.text) == 0.0 {
+            continue;
+        }
         let over = |k: &Hit| (k.at + k.bits).min(h.at + h.bits).saturating_sub(k.at.max(h.at));
         if keep.iter().all(|k| 3 * over(k) < h.bits.min(k.bits)) {
             keep.push(h);
         }
     }
     keep.iter_mut().for_each(|h| settle(b, &changes, h));
+    // The final code can read a mark in a different way.
+    keep.retain(|h| marks(&h.text) > 0.0 || !round_and_round(&b[h.at..(h.at + h.bits).min(b.len())]));
     keep.sort_by_key(|h| h.at);
     keep
+}
+
+/// A short pattern that repeats, such as mains hum on a carrier. It can look like one word
+/// many times. Only the usual test loops count as text then.
+fn round_and_round(b: &[u8]) -> bool {
+    b.len() > 120
+        && (1..=40).any(|p| {
+            let same = b.iter().zip(&b[p..]).filter(|(a, b)| a == b).count();
+            same * 100 >= 90 * (b.len() - p)
+        })
 }
 
 /// Words of test loops and message headers. Their letters are rare in usual text, so
@@ -570,6 +585,19 @@ mod tests {
     const TEXT: &str = "GALE WARNING NORTH SEA WIND NORTHWEST 8 TO 9 SEA STATE VERY ROUGH EXPECTED SOON";
 
     const RUSSIAN: &str = "ШТОРМОВОЕ ПРЕДУПРЕЖДЕНИЕ В СЕВЕРНОМ МОРЕ ВЕТЕР СЕВЕРО ЗАПАДНЫЙ";
+
+    #[test]
+    fn hum_is_not_text() {
+        // "DORNAP" came from a pattern of 18 bits.
+        for seed in 0..40 {
+            let mut r = decsig_dsp::Rng::new(seed);
+            let p = 9 + r.below(27);
+            let one: Vec<u8> = (0..p).map(|_| r.bit()).collect();
+            let b: Vec<u8> = (0..2400).map(|i| one[i % p] ^ u8::from(r.below(100) == 0)).collect();
+            let h: Vec<String> = strings(&b).into_iter().map(|h| h.text).filter(|t| marks(t) == 0.0).collect();
+            assert!(h.is_empty(), "{h:?}");
+        }
+    }
 
     #[test]
     fn auto_finds_the_format_with_gaps_and_differential_bits() {

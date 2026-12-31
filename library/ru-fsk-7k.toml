@@ -1,0 +1,9 @@
+name = "Russian 20 Bd, 7 kHz FSK"
+group = "Military and diplomatic"
+modulation = "FSK"
+width_hz = 60
+baud = [20.0]
+shift_hz = [7000.0]
+users = "Russian military"
+description = "Two tones, 7 kHz apart, near the 40 m amateur band. Tune to one of them. The same 255 bits repeat."
+wiki = "https://www.sigidwiki.com/wiki/Russian_military_20bd_7kHz_FSK"

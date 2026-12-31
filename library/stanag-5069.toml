@@ -1,0 +1,9 @@
+name = "STANAG 5069"
+group = "Military and diplomatic"
+modulation = "PSK, QAM"
+width_hz = 2750
+baud = [2400.0]
+frame_ms = 120.0
+users = "NATO"
+description = "Wideband HF modem, the same as MIL-STD-188-110 Appendix D. DecSIG reads the 3 kHz waveforms with 256 data symbols in a block."
+wiki = "https://www.sigidwiki.com/wiki/STANAG_5069"

@@ -452,6 +452,6 @@ pub fn follow(sure: (i64, i64), start: f64, frame: f64, chance: f32, hit: impl F
     let (mx, my) = (good.iter().map(&x).sum::<f64>() / n, good.iter().map(|v| v.1 as f64).sum::<f64>() / n);
     let xx: f64 = good.iter().map(|v| (x(v) - mx).powi(2)).sum();
     let xy: f64 = good.iter().map(|v| (x(v) - mx) * (v.1 as f64 - my)).sum();
-    let slip = if xx > 0.0 { (xy / xx).clamp(-1e-3, 1e-3) } else { 0.0 };
+    let slip = if xx > 0.0 { (xy / xx).clamp(-1.5e-3, 1.5e-3) } else { 0.0 };
     (start + my - slip * mx, slip, from, to)
 }

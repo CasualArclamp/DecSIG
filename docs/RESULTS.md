@@ -124,7 +124,7 @@ before the change.
 ## Real clips
 
 The score uses the audio clips of the Signal Identification Wiki that were on
-the computer: 852, 30 s maximum of each. 220 clips are "proved":
+the computer: 852, 30 s maximum of each. 239 clips are "proved":
 
 - The names agree with the wiki names for almost all of these clips.
 - One selective call of ITU-R M.493-4 shows as DSC, which uses related symbols.
@@ -137,7 +137,7 @@ the computer: 852, 30 s maximum of each. 220 clips are "proved":
   STANAG 4539, but their file names do not confirm it.
 
 The score ran for all clips after the radars and the data modes came in. No clip lost its proved name.
-171 clips are "probable". This state is not reliable: some of these names are
+166 clips are "probable". This state is not reliable: some of these names are
 wrong.
 
 ## Radars and sounders
@@ -475,3 +475,40 @@ to 11.96 MHz.
   because the received level has a dip there.
 - The same symbol rate is weak near 5.0 MHz, which is the other upstream band.
 - One line only was available. Lines with other settings had no test.
+
+## XSL and more military modes
+
+Nine modes, tested on the wiki clips and on generated signals.
+
+| Mode | Proof | Real clips with the correct name |
+| --- | --- | --- |
+| Japanese Slot Machine (XSL) | 28 known symbols in each frame of 140 | 4 |
+| STANAG 5069 | 32 known symbols in each frame of 288 | 1 |
+| Panther-H | A burst layout with parts that repeat | 3 |
+| 16-tone modem, 112.5 Hz | 16 tones, and the distance between them | 3 |
+| Japan 8-channel FSK | Two copies of each bit, and two halves that are opposite | 2 |
+| Yakhta T-219 | A shift register rule with 52 stages | 2 |
+| Russian 20 Bd, 7 kHz FSK | A sequence of 255 bits | 2 |
+| Chinese 64-tone MFSK | The tone distance and the speed | 2 |
+| Saab Grintek MHF-50 | The tone distance and the speed | 2 |
+
+Number of correct names in 6 runs of generated signals. No run gave a wrong name.
+
+| Mode | Noise: -5, 0, 5, 10 dB | Moderate fading: -5, 0, 5, 10 dB |
+| --- | --- | --- |
+| XSL | 1, 6, 6, 6 | 0, 3, 4, 5 |
+| STANAG 5069 | 0, 6, 6, 6 | 0, 0, 3, 6 |
+| Panther-H | 6, 6, 6, 6 | 2, 6, 6, 6 |
+| 16-tone modem, 112.5 Hz | 0, 0, 0, 6 | 0, 0, 0, 6 |
+| Japan 8-channel FSK | 0, 6, 6, 6 | 0, 1, 6, 6 |
+| Yakhta T-219 | 6, 6, 6, 6 | 0, 2, 4, 6 |
+| Russian 20 Bd, 7 kHz FSK | 6, 6, 6, 6 | 6, 6, 6, 6 |
+| Chinese 64-tone MFSK | 0, 6, 6, 6 | 0, 2, 6, 6 |
+| MHF-50 | 0, 6, 6, 6 | 0, 0, 6, 6 |
+
+- The known symbols and the layouts come from the same clips. This is not an independent proof.
+- Two clips with the label "MIL-STD-188-110 16-tone" have tones 112.5 Hz apart, not 110 Hz.
+  They now get the name of the 112.5 Hz modem.
+- DecSIG reads only the 3 kHz form of STANAG 5069. The clip is a generated signal.
+- The output is raw bits. DecSIG does not decrypt.
+- Mains hum no longer gives false text. A short pattern that repeats is not text.

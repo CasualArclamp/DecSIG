@@ -1,0 +1,8 @@
+name = "Chinese 64-tone MFSK"
+group = "Military and diplomatic"
+modulation = "MFSK"
+width_hz = 2450
+baud = [37.5]
+users = "Chinese military"
+description = "64 tones, 37.5 Hz apart, 37.5 Bd. The start and the end have 18.75 Bd."
+wiki = "https://www.sigidwiki.com/wiki/Chinese-64_MFSK"

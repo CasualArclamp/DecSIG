@@ -1,5 +1,6 @@
 // made by CasualArclamp
-//! Signals that send one of many tones at a time: the Russian MFSK systems and CROWD36.
+//! Signals that send one of many tones at a time: the Russian, Chinese and South African
+//! MFSK systems and CROWD36.
 //! The grid of the tones, the clock of the changes and the number of the tones name the
 //! system. The values are measured on recordings of the Signal Identification Wiki.
 
@@ -16,13 +17,15 @@ struct Kind {
     sets: &'static [Set],
 }
 
-const KINDS: [Kind; 6] = [
+const KINDS: [Kind; 8] = [
     Kind { id: "cis-mfsk-11", sets: &[(11, 250.0, 125.0)] },
     Kind { id: "cis-mfsk-16", sets: &[(16, 175.0, 65.79)] },
     Kind { id: "cis-mfsk-20", sets: &[(20, 40.0, 10.0), (20, 40.0, 20.0)] },
     Kind { id: "cis-mfsk-21-13", sets: &[(21, 125.0, 31.25), (13, 250.0, 15.625), (13, 250.0, 62.5)] },
     Kind { id: "cis-mfsk-68", sets: &[(68, 46.875, 46.875)] },
     Kind { id: "crowd36", sets: &[(36, 40.0, 20.0), (36, 40.0, 40.0), (36, 40.0, 10.0)] },
+    Kind { id: "chinese-64", sets: &[(64, 37.5, 37.5)] },
+    Kind { id: "mhf-50", sets: &[(33, 65.2, 54.35)] },
 ];
 
 /// Looks at each symbol time.
@@ -209,7 +212,7 @@ macro_rules! kinds {
         }
     )* };
 }
-kinds! { 0 mfsk11 test_11  1 mfsk16 test_16  2 mfsk20 test_20  3 mfsk21 test_21  4 mfsk68 test_68  5 crowd36 test_crowd }
+kinds! { 0 mfsk11 test_11  1 mfsk16 test_16  2 mfsk20 test_20  3 mfsk21 test_21  4 mfsk68 test_68  5 crowd36 test_crowd  6 chinese64 test_chinese  7 mhf50 test_mhf }
 
 #[cfg(test)]
 mod tests {

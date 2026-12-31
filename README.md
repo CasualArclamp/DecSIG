@@ -9,11 +9,12 @@ shows its symbols at 60 Hz and decodes it.
 
 Inputs: files, sound card (audio, IF or I/Q), KiwiSDR and [SDR receivers](docs/RADIOS.md).
 
-DecSIG names [84 modes](docs/MODES.md):
+DecSIG names [93 modes](docs/MODES.md):
 
-- Military: 2G, 3G and 4G ALE (with the stations and the messages of 2G calls), ALIS, STANAG, MIL-STD-188-110, Link-11, Link-22.
+- Military: 2G, 3G and 4G ALE (with the stations and the messages of 2G calls), ALIS, STANAG, MIL-STD-188-110, Link-11, Link-22,
+  XSL (Japanese Slot Machine), Panther-H, Yakhta, Codan, MHF-50 and others.
 - CIS: 25 modes with phase modulation or tones.
-- Asian modems: CHN 4+4, CHN OFDM-30, JPN OFDM-30+1+2.
+- Asian modems: CHN 4+4, CHN OFDM-30, Chinese 64-tone MFSK, JPN OFDM-30+1+2, Japan 8-channel FSK.
 - FSK teleprinters, SkyOFDM and CLOVER-II, 2000 and 2500.
 - Radars: Kontayner, PLUTO II, Foghorn, ROTHR, JORN, SuperDARN and others, with a view of
   the delay and the Doppler shift.

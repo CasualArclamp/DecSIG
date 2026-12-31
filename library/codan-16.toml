@@ -1,0 +1,8 @@
+name = "16-tone modem, 112.5 Hz (Codan type)"
+group = "Military and diplomatic"
+modulation = "16 x DQPSK"
+width_hz = 1900
+baud = [75.0]
+users = "Codan radios: aid agencies, police, armed forces"
+description = "16 tones side by side, 112.5 Hz apart, 75 Bd. Codan radios use it. Some 16-tone signals with other labels also have this spacing."
+wiki = "https://www.sigidwiki.com/wiki/Codan_Data_Modem"

@@ -129,7 +129,11 @@ pub fn identify_in(x: &[C32], hints: &[f64], room: Option<f64>) -> Report {
             centres.push(*h);
         }
     }
-    let modes: Vec<_> = decsig_modes::all().iter().filter(|m| !telex::IDS.contains(&m.id) && !radar::IDS.contains(&m.id)).collect();
+    // For a quick check of some modes on many files: DECSIG_MODES=xsl,yakhta
+    let only = std::env::var("DECSIG_MODES").ok();
+    let wanted = |id: &str| only.as_ref().is_none_or(|o| o.split(',').any(|v| v == id));
+    let modes: Vec<_> =
+        decsig_modes::all().iter().filter(|m| wanted(m.id) && !telex::IDS.contains(&m.id) && !radar::IDS.contains(&m.id)).collect();
     // Many modes use the same part of the channel, so each part is made one time.
     let mut parts: Vec<Part> = vec![];
     let mut jobs = vec![];

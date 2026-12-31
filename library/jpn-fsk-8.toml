@@ -1,0 +1,9 @@
+name = "Japan 8-channel FSK"
+group = "Military and diplomatic"
+modulation = "FSK"
+width_hz = 2300
+baud = [100.0]
+shift_hz = [900.0, 300.0]
+users = "Japanese military"
+description = "Two FSK channels with Manchester bits. Each channel goes out on two tone pairs."
+wiki = "https://www.sigidwiki.com/wiki/Japan_Military_8-Channel_FSK"

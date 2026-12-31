@@ -1,6 +1,6 @@
 // made by CasualArclamp
-//! Modems that send many PSK tones side by side: CIS-12, the 16-tone modem and the
-//! 39-tone modem of MIL-STD-188-110. Each tone turns its phase from symbol to symbol.
+//! Modems that send many PSK tones side by side: CIS-12, the Codan modem, and the
+//! 16-tone and 39-tone modems of MIL-STD-188-110. Each tone turns its phase from symbol to symbol.
 //! The 39-tone values are from MIL-STD-188-110C, Appendix B. The others are measured on
 //! recordings of the Signal Identification Wiki.
 
@@ -21,6 +21,8 @@ struct Kind {
     phases: usize,
     /// The turn is against a steady tone, and not against the start of the last symbol.
     steady: bool,
+    /// Another modem with almost the same tones: its spacing.
+    rival: f64,
     detail: &'static str,
 }
 
@@ -33,6 +35,7 @@ const CIS12: Kind = Kind {
     level: 0.7,
     phases: 2,
     steady: true,
+    rival: 0.0,
     detail: "12 tones, 120 Bd, 200 Hz spacing, differential BPSK",
 };
 const T16: Kind = Kind {
@@ -44,7 +47,20 @@ const T16: Kind = Kind {
     level: 1.4,
     phases: 4,
     steady: true,
+    rival: 112.5,
     detail: "16 tones, 75 Bd, 110 Hz spacing, differential QPSK",
+};
+const CODAN: Kind = Kind {
+    id: "codan-16",
+    tones: 16,
+    spacing: 112.5,
+    baud: 75.0,
+    pilot: -3.0,
+    level: 0.0,
+    phases: 4,
+    steady: true,
+    rival: 110.0,
+    detail: "16 tones, 75 Bd, 112.5 Hz spacing, differential QPSK",
 };
 const T39: Kind = Kind {
     id: "mil-188-110-39",
@@ -55,6 +71,7 @@ const T39: Kind = Kind {
     level: 2.0,
     phases: 4,
     steady: false,
+    rival: 0.0,
     detail: "39 tones, 44.44 Bd, 56.25 Hz spacing, differential QPSK",
 };
 
@@ -175,6 +192,22 @@ fn find(x: &[C32], k: &Kind) -> Option<Found> {
     let side = agree(&tones(y, k, first - k.spacing, k.tones + 2, at), k.phases as i32);
     let outside = [side[0], side[k.tones + 1]].iter().filter(|v| **v > 6.0 && **v > 0.4 * sigma / (k.tones as f32).sqrt()).count();
 
+    // The other modem must fit less well with the same middle.
+    if k.rival > 0.0 {
+        let other = Kind { spacing: k.rival, ..*k };
+        let low = first + (k.tones as f64 - 1.0) / 2.0 * (k.spacing - k.rival);
+        let fit = |f: f64, a: f64| sum(&agree(&tones(y, &other, f, k.tones, a.max(0.0)), k.phases as i32));
+        let best = (-3..=3)
+            .flat_map(|f| (-2..=2).map(move |t| (f64::from(f), f64::from(t))))
+            .map(|(f, a)| fit(low + f * 7.0, at + a * t / 16.0))
+            .fold(0.0, f32::max);
+        // Some clips fit both. The older name stays then.
+        let clear = if k.id == "codan-16" { best * 1.15 < sigma && good >= 14 } else { best < 1.15 * sigma };
+        if !clear {
+            return None;
+        }
+    }
+
     // The tuning: the pilot, or the angles of the tones.
     let place = |f: f64| first + k.pilot * k.spacing + f;
     let n = y.len();
@@ -237,7 +270,14 @@ fn find(x: &[C32], k: &Kind) -> Option<Found> {
     }
     // The share of the turns that agree. Modems with a different tone spacing give less.
     let share = sigma / (k.tones as f32).sqrt() / (part as f64 / t) as f32;
-    let least = if k.phases == 2 { 0.08 } else { 0.2 };
+    // The Codan modem has the test against its rival, so weaker clips can pass.
+    let least = if k.phases == 2 {
+        0.08
+    } else if k.id == "codan-16" {
+        0.12
+    } else {
+        0.2
+    };
     let mut points = vec![];
     let mut items = vec![];
     let mut noise = vec![];
@@ -263,10 +303,15 @@ fn find(x: &[C32], k: &Kind) -> Option<Found> {
     let error = (noise.iter().map(|v| v * v).sum::<f32>() / noise.len().max(1) as f32).sqrt().to_degrees();
     let hz = first + tune + if steady { f64::from(angle) / TAU * k.baud } else { 0.0 };
     let middle = (k.tones as f64 - 1.0) / 2.0 * k.spacing;
+    let proved = sigma > 14.0 && good + k.tones / 20 >= k.tones && outside == 0 && rule > 0.92 && spread < 9.0 && share > least;
+    // Many weak signals have a part of these tones, so a probable name is not useful.
+    if k.id == "codan-16" && !proved {
+        return None;
+    }
     Some(Found {
         map: None,
         mode: k.id,
-        proved: sigma > 14.0 && good + k.tones / 20 >= k.tones && outside == 0 && rule > 0.92 && spread < 9.0 && share > least,
+        proved,
         quality: (sigma / (sigma + 20.0)).min(1.0) * good as f32 / k.tones as f32,
         why: format!("{good} of {} tones agree{}, {sigma:.0} sigma over the noise", k.tones, if pilot { " and the pilot" } else { "" }),
         offset_hz: hz + middle,
@@ -284,6 +329,9 @@ pub fn generate_cis12(r: &mut Rng, secs: f64) -> Vec<C32> {
 pub fn generate_16(r: &mut Rng, secs: f64) -> Vec<C32> {
     make(&T16, r, secs)
 }
+pub fn generate_codan(r: &mut Rng, secs: f64) -> Vec<C32> {
+    make(&CODAN, r, secs)
+}
 pub fn generate_39(r: &mut Rng, secs: f64) -> Vec<C32> {
     make(&T39, r, secs)
 }
@@ -292,6 +340,9 @@ pub fn test_cis12(x: &[C32]) -> Option<Found> {
 }
 pub fn test_16(x: &[C32]) -> Option<Found> {
     find(x, &T16)
+}
+pub fn test_codan(x: &[C32]) -> Option<Found> {
+    find(x, &CODAN)
 }
 pub fn test_39(x: &[C32]) -> Option<Found> {
     find(x, &T39)
@@ -304,7 +355,7 @@ mod tests {
 
     #[test]
     fn finds_only_its_own_signal() {
-        let kinds = [&CIS12, &T16, &T39];
+        let kinds = [&CIS12, &T16, &T39, &CODAN];
         for (i, a) in kinds.iter().enumerate() {
             let x = make(a, &mut Rng::new(i as u64 + 1), 8.0);
             let y = chan::pass(&x, &chan::model("awgn").unwrap(), 20.0, 17.0, 5);

@@ -1,0 +1,9 @@
+name = "Panther-H"
+group = "Military and diplomatic"
+modulation = "PSK"
+width_hz = 2800
+baud = [2400.0]
+frame_ms = 853.333
+users = "Military users of the Racal and Thales radio"
+description = "The start of a contact of a radio that changes its frequency: 8 bursts of 96 ms."
+wiki = "https://www.sigidwiki.com/wiki/Panther-H_Modem"
