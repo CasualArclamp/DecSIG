@@ -618,7 +618,9 @@ fn pause(mode: &str) -> f64 {
         "ft8" => 16.0,
         // The time slots of other stations are between the bursts.
         "link-22" => 9.0,
-        "cw" | "dsc" | "hfdl" | "packet-300" | "packet-1200" => 5.0,
+        // A ground station sends its squitter each 32 s.
+        "hfdl" => 35.0,
+        "cw" | "dsc" | "packet-300" | "packet-1200" => 5.0,
         "ale-2g" | "ale-3g" | "ale-4g" => 2.5,
         _ => 2.0,
     }
@@ -679,6 +681,25 @@ impl Look {
 
 /// Auto for a radio: a signal at the dial is more important than a stronger one far from it.
 fn look_near(x: &[C32], rate: f64, wide: bool) -> Option<Look> {
+    look_dial(x, rate, wide).filter(|l| l.1).map(|l| l.0)
+}
+
+/// Auto for a radio with nothing at the dial. Interference is often the strongest signal in
+/// the band, so a signal far from the dial needs a proof. After a proof at the dial (`home`),
+/// Auto stays there: many signals are bursts with long pauses.
+fn look_radio(x: &[C32], rate: f64, iq: bool, tune: Tune, wide: bool, home: bool) -> Look {
+    let dial = match look_dial(x, rate, wide) {
+        Some((l, true)) => return l,
+        Some((l, false)) if home => return l,
+        d => d.map(|l| l.0),
+    };
+    let far = look(x, rate, iq, tune, wide, None);
+    let covers = far.width > 11_000.0 && far.centre.abs() < far.width / 2.0;
+    if far.report.state == State::Proved || covers { far } else { dial.unwrap_or(far) }
+}
+
+/// The look at the dial, and whether a signal is there.
+fn look_dial(x: &[C32], rate: f64, wide: bool) -> Option<(Look, bool)> {
     let n = ((rate / 10.0) as usize).max(64);
     let bin = rate / n as f64;
     let at = |hz: f64| (hz / bin + (n / 2) as f64).clamp(0.0, (n - 1) as f64) as usize;
@@ -698,7 +719,8 @@ fn look_near(x: &[C32], rate: f64, wide: bool) -> Option<Look> {
         l = look((a + b) / 2.0, b - a);
     }
     // With no visible signal at the dial, only a proof counts.
-    (is_near(l.signal()) && (found.is_some() || proved(&l))).then_some(l)
+    let there = is_near(l.signal()) && (found.is_some() || proved(&l));
+    Some((l, there))
 }
 
 fn is_near(hz: f64) -> bool {
@@ -756,9 +778,14 @@ fn follows(r: &Report, old: &str) -> bool {
 fn analyse(s: &Shared) {
     let mut last = 0.0;
     let mut turn = 0u64;
+    // A signal at the dial had a proof since the last change of the frequency.
+    let home = std::cell::Cell::new(false);
     let look = |x: &[C32], rate: f64, iq: bool, tune: Tune, wide: bool, keep: Option<f64>| {
-        let near = if s.near && tune.auto && keep.is_none() { look_near(x, rate, wide) } else { None };
-        let l = near.unwrap_or_else(|| look(x, rate, iq, tune, wide, keep));
+        let l = if s.near && tune.auto && keep.is_none() {
+            look_radio(x, rate, iq, tune, wide, home.get())
+        } else {
+            look(x, rate, iq, tune, wide, keep)
+        };
         if l.report.state == State::Proved || !iq {
             return l;
         }
@@ -802,6 +829,7 @@ fn analyse(s: &Shared) {
             turn = new;
             lock = None;
             held = None;
+            home.set(false);
             begin = 0.0;
             sent = Sent::default();
         }
@@ -961,6 +989,7 @@ fn analyse(s: &Shared) {
             // The wide reader has no test for a channel.
             if f.proved && !matches!(f.mode, "hft-ull" | "vdsl2") {
                 let offset = f.offset_hz;
+                home.set(home.get() || is_near(centre + offset));
                 lock = Some(Lock { mode: f.mode.to_string(), centre, offset, end: if name_only { now } else { end }, since: t0 });
             }
             v.view = Some(f.view);
@@ -1208,6 +1237,14 @@ mod tests {
         assert!((l.signal() - 1400.0).abs() < 60.0, "{} Hz, {:?}", l.signal(), l.report.top().map(|t| &t.entry.id));
         let auto = Tune { auto: true, centre: 0.0, width: 0.0 };
         assert!((look(&without, RATE, true, auto, false, None).centre + 9000.0).abs() < 60.0);
+        // Interference far from the dial has no proof, so the box stays at the dial.
+        let l = look_radio(&without, RATE, true, auto, false, false);
+        assert!(l.report.state != State::Proved && l.centre.abs() < 3000.0, "{} Hz", l.centre);
+        // A proof far from the dial takes the box, but not after a proof at the dial.
+        let far: Vec<C32> = up.iter().enumerate().map(|(k, v)| *v * turn(-9000.0, k) + r.gauss() * 0.3).collect();
+        let l = look_radio(&far, RATE, true, auto, false, false);
+        assert!(l.report.state == State::Proved && (l.signal() + 9000.0).abs() < 60.0, "{} Hz", l.signal());
+        assert!(look_radio(&far, RATE, true, auto, false, true).centre.abs() < 3000.0);
     }
 
     /// A second signal gets its name soon after it starts.
