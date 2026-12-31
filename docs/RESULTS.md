@@ -235,7 +235,8 @@ clips that had a proved name kept it.
 | CIS-3000 | 1 clip | Raw bits |
 | DRM | 2 clips agree (modes A and B) | Mode, bandwidth, service name, language |
 
-- No CRC of a real 3G ALE clip is correct yet. Only the start sequences and one BW4
+- No CRC of a real 3G ALE clip is correct yet. A real BW0 burst has no wrong bit after the
+  error correction, but its message is not in MIL-STD-188-141B, so it stays as bits. Only the start sequences and one BW4
   answer agree with the standard. Generated signals give their full messages.
 - The known sequence of CIS-3000 comes from the one clip that tests it. This is not an
   independent proof.
@@ -382,3 +383,30 @@ generated STANAG 4285 signal after 2G ALE gets its name in 1.3 s.
 - KiwiSDR, 8937 kHz: an HFDL aircraft message with a correct check sum.
 - KiwiSDR, 8453 kHz: STANAG 4285, "probable".
 - The window draws at about 60 Hz. It used 0.6 of one CPU core and 200 MB.
+
+## The contents of ALE calls
+
+DecSIG joins the 2G ALE words into the fields of a call (MIL-STD-188-141C, Appendix A):
+
+- The called stations: one station, a group, or all stations.
+- The calling station, and if it accepts an answer.
+- Text messages (AMD) and data text messages (DTM). The mark `···` shows a lost word.
+- The link quality, time, frequency, power, modem and other command words.
+- The 16-bit check sum of the message, when no word is lost.
+
+A lost word gets a second look at its place on the word clock. The standard permits only a
+few values there, so the second look can accept more wrong bits. The history keeps the
+fields only, not the single words.
+
+| Recording | Result |
+|---|---|
+| Wiki clip `2G_ALEaudio` | To USMANQ7, a data text message of 73 characters with a correct check sum, from SHAEENQ2 |
+| Wiki clip `BR_6028_mid_ALE` | To JCN, link quality word, from RFN |
+| A recording of a link (2G ALE, then MIL-STD-188-110) | Calls between BE3 and KA4 with their link quality |
+
+For 3G ALE, DecSIG shows the traffic messages (BW1), the packet place and text (BW3), and
+the meaning of the handshake commands and of the answers (BW4). Only generated signals
+prove these fields. The data of a BW2 burst is not decoded.
+
+An ALE signal could get the name "CIS MFSK-11" in the first seconds, because the tone
+distance and the speed are the same. The 11-tone name now needs more than 8 tones.

@@ -105,6 +105,121 @@ fn number(bits: &[u8]) -> u32 {
     bits.iter().fold(0, |a, b| a << 1 | u32::from(*b))
 }
 
+/// Table C-XXII.
+const KIND: [&str; 8] = [
+    "ARQ packet data",
+    "modem circuit",
+    "voice circuit",
+    "high-quality circuit",
+    "unicast ARQ packet",
+    "unicast circuit",
+    "multicast circuit",
+    "control",
+];
+/// Table C-XXXII.
+const DOUBT: [&str; 8] = ["none", "1 ms", "2 ms", "5 ms", "10 ms", "20 ms", "50 ms", "not known"];
+
+/// The traffic control message of a BW1 burst (tables C-XXXVI, C-XLVII and C-XLVIII),
+/// when its check is correct.
+fn traffic(b: &[u8]) -> Option<String> {
+    let n = |a: usize, len: usize| number(&b[a..a + len]);
+    match n(0, 3) {
+        0 if b[3] == 0 => {
+            // All zeros also have a correct check.
+            if crc(&b[..28], 0x897B, 16) != n(32, 16) || n(28, 4) != 0 || !b.contains(&1) {
+                return None;
+            }
+            let bad: Vec<String> = (0..24).filter(|i| b[4 + i] == 0).map(|i| (i + 1).to_string()).collect();
+            Some(match bad.len() {
+                0 => "Packet answer: all 24 packets correct".into(),
+                24 => "Packet answer: no packet correct".into(),
+                k => format!("Packet answer: {} packets correct, missing {}", 24 - k, bad.join(" ")),
+            })
+        }
+        0 => (b[4..].iter().enumerate().all(|(i, b)| u64::from(*b) == 0xA5A_5A5A_5A5A >> (43 - i) & 1))
+            .then(|| "End of the message: all packets arrived".into()),
+        1 => {
+            if crc(&b[..36], 0xBCF, 12) != n(36, 12) {
+                return None;
+            }
+            let station = |a: usize| format!("station {} group {}", n(a, 6), n(a + 6, 5));
+            let to = match (n(5, 11), n(11, 5)) {
+                (0x7FF, _) => "all stations".into(),
+                (_, 31) => format!("stations of multicast {}", n(5, 6)),
+                _ => station(5),
+            };
+            let v = n(30, 6);
+            const TRAFFIC: [&str; 17] = [
+                "HDL, 24 packets",
+                "HDL, 12 packets",
+                "HDL, 6 packets",
+                "HDL, 3 packets",
+                "LDL, 512 bytes",
+                "LDL, 256 bytes",
+                "LDL, 128 bytes",
+                "LDL, 64 bytes",
+                "ANDVT voice",
+                "digital voice",
+                "analogue voice",
+                "MIL-STD-188-110 serial",
+                "9600 bit/s modem",
+                "6400 bit/s modem",
+                "4800 bit/s modem",
+                "3200 bit/s modem",
+                "STANAG 4285",
+            ];
+            let kind = match v {
+                0..=16 => TRAFFIC[v as usize].into(),
+                61 => "packets".into(),
+                62 => "a circuit".into(),
+                63 => "no traffic".into(),
+                _ => format!("traffic type {v}"),
+            };
+            let what = match n(27, 3) {
+                0 => format!("Traffic request: {kind}"),
+                1 => format!("Traffic accepted: {kind}"),
+                2 => {
+                    const WHY: [&str; 7] =
+                        ["stop", "link again", "leaves", "end the link", "all received", "not all received", "wait for a new call"];
+                    format!("Traffic end: {}", WHY.get(v as usize).map_or(format!("reason {v}"), |s| s.to_string()))
+                }
+                t => format!("Traffic message {t}, {v}"),
+            };
+            // Packet traffic has a priority.
+            let rank = if n(27, 3) < 2 && v < 8 {
+                format!(", priority {}", ["highest", "high", "routine", "low"][n(3, 2) as usize])
+            } else {
+                "".into()
+            };
+            Some(format!("{what}, from {} to {to}{rank}", station(16)))
+        }
+        _ => None,
+    }
+}
+
+/// The place of an LDL packet in its message (table C-LVI), and its bytes when they are text.
+fn packet(b: &[u8], bytes: usize) -> Vec<String> {
+    let q = number(&b[8 * bytes..8 * bytes + 17]);
+    let (last, first, v) = (q >> 16 & 1 == 1, q >> 15 & 1 == 1, (q & 0x7FFF) as usize);
+    let used = if last { v } else { bytes };
+    if used > bytes {
+        return vec![];
+    }
+    let place = match (first, last) {
+        (true, true) => format!("the only one, {used} bytes"),
+        (false, true) => format!("the last one, {used} bytes"),
+        (true, false) => format!("the first one of {}", v + 1),
+        _ => format!("{v} more follow"),
+    };
+    let text: Vec<u8> = b[..8 * used].chunks(8).map(|c| number(c) as u8).collect();
+    let mut out = vec![format!("Packet: {place}")];
+    if used > 3 && text.iter().all(|c| (0x20..0x7F).contains(c) || b"\r\n\t".contains(c)) {
+        let s: String = text.iter().map(|c| if *c < 0x20 { ' ' } else { *c as char }).collect();
+        out.push(format!("Text: {}", s.trim()));
+    }
+    out
+}
+
 /// A link message in words, when its CRC is correct.
 fn message(b: &[u8]) -> Option<String> {
     let n = |a: usize, len: usize| number(&b[a..a + len]);
@@ -117,16 +232,6 @@ fn message(b: &[u8]) -> Option<String> {
             const STATE: [&str; 8] = ["nominal", "time server", "2", "3", "4", "5", "starts radio silence", "leaves the network"];
             format!("Notification: {from}, status {}", STATE[n(8, 3) as usize])
         } else {
-            const KIND: [&str; 8] = [
-                "ARQ packet data",
-                "modem circuit",
-                "voice circuit",
-                "high-quality circuit",
-                "unicast ARQ packet",
-                "unicast circuit",
-                "multicast circuit",
-                "control",
-            ];
             format!("Call: {from} to station {}, {}", n(2, 6), KIND[n(8, 3) as usize])
         });
     }
@@ -134,10 +239,36 @@ fn message(b: &[u8]) -> Option<String> {
         return None;
     }
     Some(match (n(0, 2), n(2, 3)) {
-        (0, _) => format!("Handshake: link {}, command {}, argument {}", n(2, 6), n(8, 3), n(11, 7)),
-        (1, 4) => format!("Time offset: quality {}, {}{}", n(5, 3), if b[8] == 1 { "-" } else { "+" }, n(9, 9)),
-        (1, 5) => format!("Group time broadcast: {:013b}", n(5, 13)),
-        (1, 6) => format!("Broadcast: countdown {}, type {}, channel {}", n(5, 3), n(8, 3), n(11, 7)),
+        (0, _) => {
+            let (link, v) = (n(2, 6), n(11, 7));
+            let reason = || match v {
+                0 => "no answer".into(),
+                1 => "rejected".into(),
+                2 => "no traffic channel".into(),
+                3 => "low quality".into(),
+                _ => format!("reason {v}"),
+            };
+            let what = match n(8, 3) {
+                0 => format!("continue, {}", reason()),
+                1 => format!("start the traffic on channel {v}"),
+                2 => format!("start voice on channel {v}"),
+                3 => format!("release channel {v}"),
+                4 if v == 127 => "time check".into(),
+                4 => format!("time check in slot {}, uncertainty {}", v & 7, DOUBT[(v >> 3 & 7) as usize]),
+                6 => format!("data {v}"),
+                7 => format!("stop, {}", reason()),
+                c => format!("command {c}, argument {v}"),
+            };
+            format!("Handshake: link {link}, {what}")
+        }
+        (1, 4) => {
+            let v = n(9, 9);
+            let ms = if v > 420 { 40 * (v - 400) } else { 2 * v };
+            let when = if b[8] == 1 { "early" } else { "late" };
+            format!("Time offset: {ms} ms {when}, uncertainty {}", DOUBT[n(5, 3) as usize])
+        }
+        (1, 5) => format!("Time broadcast: group {}, dwell {}, slot {}", n(5, 5), n(10, 4), n(14, 3)),
+        (1, 6) => format!("Broadcast: {} on channel {}, countdown {}", KIND[n(8, 3) as usize], n(11, 7), n(5, 3)),
         (1, 7) => format!("Scanning call: to group {} station {}", n(7, 5), n(12, 6)),
         _ => format!("Message {:018b}", n(0, 18)),
     })
@@ -253,7 +384,10 @@ fn read(bank: &Bank, h: &Hit, known: &[&[C32]]) -> Option<Burst> {
         1 => {
             let mut b = part("BW1", head + 2304);
             let z = cut(bank, h, b.length)?;
-            b.out.push(Out::Data(decode(&back(&coded(&z, 36), &order(16, 9, [0, 1, 1, 0], [1, 0, 0, 1])), &THIRD, 9, true)));
+            let bits = decode(&back(&coded(&z, 36), &order(16, 9, [0, 1, 1, 0], [1, 0, 0, 1])), &THIRD, 9, true);
+            let text = traffic(&bits);
+            b.checked = text.is_some();
+            b.out.push(text.map_or(Out::Data(bits), Out::Line));
             Some(b)
         }
         2 => {
@@ -276,7 +410,8 @@ fn read(bank: &Bank, h: &Hit, known: &[&[C32]]) -> Option<Burst> {
                     if bits.contains(&1) && crc(&bits[..used], CRC32, 32) == number(&bits[used..used + 32]) {
                         b.length = head + 32 * n + 256;
                         b.checked = true;
-                        b.out = vec![Out::Data(bits[..used].to_vec())];
+                        b.out = packet(&bits, *n).into_iter().map(Out::Line).collect();
+                        b.out.push(Out::Data(bits[..used].to_vec()));
                         return Some(b);
                     }
                 }
@@ -308,7 +443,15 @@ fn read(bank: &Bank, h: &Hit, known: &[&[C32]]) -> Option<Burst> {
             b.pn = pn;
             b.checked = good;
             if good {
-                b.out.push(Out::Line(format!("Answer: {}{}", w >> 1, w & 1)));
+                b.out.push(Out::Line(
+                    match w {
+                        0 => "Answer: packet not correct",
+                        1 => "Answer: 01, packet not correct",
+                        2 => "Answer: packet correct",
+                        _ => "Answer: all received, or end of the message",
+                    }
+                    .into(),
+                ));
             }
             Some(b)
         }
@@ -392,11 +535,27 @@ fn burst(kind: usize, r: &mut Rng) -> Vec<C32> {
         }
         1 => {
             s.extend(symbols(BW1_PRE));
-            s.extend(spread(&mix(&encode(&random(48), &THIRD, 9, true), order(16, 9, [0, 1, 1, 0], [1, 0, 0, 1])), 4, &pn));
+            let mut b = vec![0, 0, 1];
+            b.extend(random(24));
+            // A request, or an answer to it.
+            b.extend([0, 0]);
+            b.extend(random(1));
+            b.extend([0, 0]);
+            b.extend(random(4));
+            let c = crc(&b, 0xBCF, 12);
+            b.extend((0..12).rev().map(|i| (c >> i & 1) as u8));
+            s.extend(spread(&mix(&encode(&b, &THIRD, 9, true), order(16, 9, [0, 1, 1, 0], [1, 0, 0, 1])), 4, &pn));
         }
         2 => {
             let (n, rows, cols) = BW3[0];
-            let mut b = random(8 * n + 25);
+            let text = format!("PACKET {:04} FROM THE TEST GENERATOR", number(&random(13)));
+            let mut b: Vec<u8> = (0..n)
+                .flat_map(|i| (0..8).rev().map(move |k| (i, k)))
+                .map(|(i, k)| text.as_bytes().get(i).map_or(0, |c| c >> k & 1))
+                .collect();
+            let q = 3 << 15 | text.len();
+            b.extend((0..17).rev().map(|i| (q >> i & 1) as u8));
+            b.extend([0; 8]);
             let c = crc(&b, CRC32, 32);
             b.extend((0..32).rev().map(|i| (c >> i & 1) as u8));
             b.extend([0; 7]);
@@ -441,13 +600,11 @@ mod tests {
             println!("{} | {} | {:.1} Hz | {:?}", f.why, f.detail, f.offset_hz, f.items);
             assert!(f.detail.contains(["BW0", "BW1", "BW3", "BW4"][kind]), "{kind}");
             assert!((f.offset_hz - 31.0).abs() < 2.0);
-            if kind != 1 {
-                assert!(f.why.contains("1 with a correct check"), "{kind}: {}", f.why);
-            } else {
-                // BW1 has no CRC here, so make its payload again.
-                let mut r = Rng::new(6);
-                let want: Vec<u8> = (0..48).map(|_| r.bit()).collect();
-                assert_eq!(f.items[1].out, Out::Data(want));
+            assert!(f.why.contains("1 with a correct check"), "{kind}: {}", f.why);
+            let want = ["Call: ", "Traffic ", "Packet: the only one, ", "Answer: "][kind];
+            assert!(matches!(&f.items[1].out, Out::Line(l) if l.starts_with(want)), "{:?}", f.items);
+            if kind == 2 {
+                assert!(matches!(&f.items[2].out, Out::Line(l) if l.starts_with("Text: PACKET ")), "{:?}", f.items);
             }
         }
     }
@@ -461,5 +618,35 @@ mod tests {
         assert_eq!(message(&b).unwrap(), "Call: station 3 group 7 to station 5, voice circuit");
         b[4] ^= 1;
         assert!(message(&b).is_none());
+    }
+
+    fn bits(v: u64, len: usize) -> Vec<u8> {
+        (0..len).rev().map(|i| (v >> i & 1) as u8).collect()
+    }
+
+    #[test]
+    fn traffic_messages() {
+        // Priority "routine", from station 3 group 7 to station 5 group 1, 6 HDL packets.
+        let mut b = [bits(1, 3), bits(2, 2), bits(5 << 5 | 1, 11), bits(3 << 5 | 7, 11), bits(0, 3), bits(2, 6)].concat();
+        b.extend(bits(crc(&b, 0xBCF, 12).into(), 12));
+        assert_eq!(traffic(&b).unwrap(), "Traffic request: HDL, 6 packets, from station 3 group 7 to station 5 group 1, priority routine");
+        b[9] ^= 1;
+        assert!(traffic(&b).is_none());
+        // Packets 2 and 24 are not correct.
+        let mut a = [bits(0, 4), bits(0xBF_FFFE, 24)].concat();
+        let c = crc(&a, 0x897B, 16);
+        a.extend(bits(c.into(), 20));
+        assert_eq!(traffic(&a).unwrap(), "Packet answer: 22 packets correct, missing 2 24");
+        let e = [bits(1, 4), bits(0xA5A_5A5A_5A5A, 44)].concat();
+        assert_eq!(traffic(&e).unwrap(), "End of the message: all packets arrived");
+        // All zeros is not a message.
+        assert!(traffic(&[0; 48]).is_none());
+    }
+
+    #[test]
+    fn handshakes() {
+        let mut b = [bits(0, 2), bits(61, 6), bits(1, 3), bits(12, 7)].concat();
+        b.extend(bits(crc(&b, 0x9B, 8).into(), 8));
+        assert_eq!(message(&b).unwrap(), "Handshake: link 61, start the traffic on channel 12");
     }
 }

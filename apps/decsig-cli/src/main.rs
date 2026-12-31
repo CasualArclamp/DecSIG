@@ -100,8 +100,10 @@ fn watch(file: &Path, kind: Kind, speed: f64, code: &str) {
         v.fresh = false;
         let items = std::mem::take(&mut v.items);
         for i in items {
-            if let Out::Data(b) = i.out {
-                data.extend(b);
+            match i.out {
+                Out::Data(b) => data.extend(b),
+                Out::Line(l) => println!("{:7.1} s  {l}", i.t),
+                _ => {}
             }
         }
         (v.rows, v.points) = (vec![], vec![]);

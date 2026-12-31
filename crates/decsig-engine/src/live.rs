@@ -469,6 +469,11 @@ fn pause(mode: &str) -> f64 {
     }
 }
 
+/// The part of an ALE call that a line shows: a word, or the name of a field.
+fn field(l: &str) -> &str {
+    if l.starts_with('[') { "[" } else { l.split(':').next().unwrap_or(l) }
+}
+
 /// One look at a part of the source.
 struct Look {
     report: Report,
@@ -722,6 +727,7 @@ fn analyse(s: &Shared) {
                 }
                 // The corrected data comes later than the bits, so it has its own mark.
                 let (mark, mark_data) = (sent.items, sent.data);
+                let ale = sent.mode.as_deref() == Some("ale-2g");
                 for i in items {
                     let t = i.t + t0;
                     let new = match &i.out {
@@ -730,7 +736,9 @@ fn analyse(s: &Shared) {
                             // start or its shift to figures.
                             let cut = l.get(1..3) == Some(": ");
                             let same = |o: &(f64, String)| o.1 == *l || cut && o.1.get(..2) == l.get(..2);
-                            let old = sent.lines.iter().any(|o| (o.0 - t).abs() < if cut { 0.5 } else { 1.5 } && same(o));
+                            // A later look can read a weak ALE word in a different way.
+                            let again = |o: &(f64, String)| ale && (o.0 - t).abs() < 0.1 && field(&o.1) == field(l);
+                            let old = sent.lines.iter().any(|o| (o.0 - t).abs() < if cut { 0.5 } else { 1.5 } && same(o) || again(o));
                             if !old {
                                 sent.lines.push((t, l.clone()));
                             }

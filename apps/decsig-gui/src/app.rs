@@ -470,7 +470,12 @@ impl App {
                 self.text += &t;
             }
             Out::Line(l) => {
-                self.log(&format!("{l}\n"), i.t);
+                // The history has the fields of an ALE call, without its single words.
+                const WORDS: [&str; 9] = ["DATA", "THRU", "TO", "TWAS", "FROM", "TIS", "CMD", "REP", "BW"];
+                let word = l.strip_prefix('[').is_some_and(|w| WORDS.iter().any(|k| w.starts_with(k)));
+                if !word {
+                    self.log(&format!("{l}\n"), i.t);
+                }
                 self.text += &format!("{:6.1}  {l}\n", i.t);
             }
             Out::Bits(b) => {

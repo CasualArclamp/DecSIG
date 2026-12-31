@@ -155,7 +155,9 @@ fn fit(x: &[C32], set: Set) -> Option<Fit> {
     let span = (last - first) as usize + 1;
     // A wider grid also fits this one: then only each second tone is in use.
     let odd = real.iter().filter(|t| (**t - first) % 2 != 0).count();
-    if span > tones || span * 3 < tones * 2 || real.len() * 2 < tones || odd * 5 < real.len() {
+    // 2G ALE has 8 tones with the spacing and the speed of the 11-tone system.
+    let ale = tones == 11 && span < 9;
+    if ale || span > tones || span * 3 < tones * 2 || real.len() * 2 < tones || odd * 5 < real.len() {
         return None;
     }
     Some(Fit { set, grid, clock, start, offset, first, used: real.len(), span, symbols })

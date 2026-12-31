@@ -11,7 +11,7 @@ Inputs: files, sound card (audio, IF or I/Q) and KiwiSDR.
 
 DecSIG names [82 modes](docs/MODES.md):
 
-- Military: 2G, 3G and 4G ALE, ALIS, STANAG, MIL-STD-188-110, Link-11.
+- Military: 2G, 3G and 4G ALE (with the stations and the messages of 2G calls), ALIS, STANAG, MIL-STD-188-110, Link-11.
 - CIS: 25 modes with phase modulation or tones.
 - Asian modems: CHN 4+4, CHN OFDM-30, JPN OFDM-30+1+2.
 - FSK teleprinters, SkyOFDM and CLOVER-II, 2000 and 2500.

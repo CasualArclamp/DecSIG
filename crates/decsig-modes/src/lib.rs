@@ -5,6 +5,7 @@
 pub mod ale;
 pub mod ale3g;
 pub mod ale4g;
+pub mod ale_call;
 pub mod alis;
 pub mod arq;
 pub mod blind;
