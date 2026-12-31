@@ -44,6 +44,7 @@ pub mod sitor;
 pub mod tables;
 pub mod telex;
 pub mod twotone;
+pub mod vdsl;
 
 use decsig_dsp::{C32, Rng};
 

@@ -4,7 +4,7 @@
 use crate::library::{Entry, entry, library};
 use crate::measure::{Measured, measure};
 use decsig_dsp::{C32, FS, lowpass, mix};
-use decsig_modes::{Found, blind, radar, telex};
+use decsig_modes::{Found, Item, Out, blind, radar, telex, vdsl};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -280,6 +280,24 @@ pub fn identify_wide(x: &[C32], rate: f64, centre: f64, width: f64) -> Option<Re
     }
     let state = if known { State::Proved } else { State::Unknown };
     Some(Report { state, candidates, measured, found: Some(f) })
+}
+
+/// Broadband that leaks from a telephone line. It fills the full source, so this comes only when
+/// no other mode has a proof. `khz` is the frequency of the source.
+pub fn identify_vdsl(x: &[C32], rate: f64, centre: f64, width: f64, khz: Option<f64>) -> Option<Report> {
+    let (mut f, tones) = vdsl::read(x, rate, centre, width)?;
+    let e = entry("vdsl2").filter(|_| f.proved)?;
+    if let Some(khz) = khz {
+        let here = khz + (centre + f.offset_hz) / 1000.0;
+        f.detail = format!("tone {:.0} at {here:.1} kHz, {}", here * 1000.0 / vdsl::TONE, f.detail);
+        // At the time of the last bits, so that no later bits are lost.
+        let t = f.items.last().map_or(0.0, |i| i.t);
+        f.items.push(Item { t, out: Out::Line(vdsl::table(&tones, khz)) });
+    }
+    let mut measured = measure(&decsig_dsp::channel(x, rate, centre + f.offset_hz, CHANNEL));
+    (measured.centre_hz, measured.width_hz) = (f.offset_hz, e.width_hz);
+    let candidates = vec![Candidate { entry: e, score: 0.95, state: State::Proved, why: f.why.clone() }];
+    Some(Report { state: State::Proved, candidates, measured, found: Some(f) })
 }
 
 /// The usual width of a channel, and the width for a broadcast signal, Hz.

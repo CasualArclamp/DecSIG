@@ -106,3 +106,7 @@ The group and the link of each mode come from its file in [library](../library).
 ## Broadcast
 
 83. [DRM](https://www.sigidwiki.com/wiki/Digital_Radio_Mondiale_(DRM)): Digital Radio Mondiale: digital broadcast radio in a normal AM channel.
+
+## Interference
+
+84. [VDSL2 broadband leakage](https://en.wikipedia.org/wiki/VDSL): Not a radio signal, but a broadband modem on a telephone line near the antenna. DecSIG shows the tones, not the traffic. It needs an I/Q source of 48 kHz or more.

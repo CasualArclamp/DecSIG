@@ -1,0 +1,9 @@
+name = "VDSL2 broadband leakage"
+group = "Interference"
+modulation = "DMT, 4312.5 Hz tone spacing"
+width_hz = 4312.5
+baud = [4000.0]
+frame_ms = 64.25
+users = "Internet connections on telephone lines"
+description = "Not a radio signal: a broadband modem on a telephone line near the antenna. Upstream uses 3.75 to 5.2 MHz and 8.5 to 12 MHz in a usual band plan. DecSIG shows the tones, not the traffic."
+wiki = "https://en.wikipedia.org/wiki/VDSL"

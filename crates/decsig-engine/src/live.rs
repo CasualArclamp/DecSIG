@@ -4,7 +4,7 @@
 //! All times are seconds since the start of the source.
 
 use crate::card::{Card, Feed};
-use crate::identify::{AUDIO_CENTRES, BROADCAST, CHANNEL, Report, State, identify_in, identify_wide, is_wide, try_mode};
+use crate::identify::{AUDIO_CENTRES, BROADCAST, CHANNEL, Report, State, identify_in, identify_vdsl, identify_wide, is_wide, try_mode};
 use crate::measure::{band, band_near, measure};
 use crate::monitor::Band;
 use decdrm_kiwi::{KiwiAddress, KiwiConfig, KiwiState, KiwiStream};
@@ -629,6 +629,20 @@ fn look_wide(x: &[C32], rate: f64, centre: f64, width: f64) -> Option<Look> {
     Some(Look { report, centre, width })
 }
 
+/// The box of a signal that fills the full source, Hz.
+const FULL: f64 = 40_000.0;
+
+fn look_vdsl(x: &[C32], rate: f64, centre: f64, width: f64, khz: Option<f64>) -> Option<Look> {
+    let part = &x[x.len().saturating_sub((rate * WIDE) as usize)..];
+    let mut report = identify_vdsl(part, rate, centre, width, khz)?;
+    let late = (x.len() - part.len()) as f64 / rate;
+    if let Some(f) = &mut report.found {
+        f.points.iter_mut().for_each(|p| p.t += late);
+        f.items.iter_mut().for_each(|i| i.t += late);
+    }
+    Some(Look { report, centre, width })
+}
+
 impl Look {
     /// The centre of the signal in the source, Hz.
     fn signal(&self) -> f64 {
@@ -717,7 +731,14 @@ fn analyse(s: &Shared) {
     let mut turn = 0u64;
     let look = |x: &[C32], rate: f64, iq: bool, tune: Tune, wide: bool, keep: Option<f64>| {
         let near = if s.near && tune.auto && keep.is_none() { look_near(x, rate, wide) } else { None };
-        near.unwrap_or_else(|| look(x, rate, iq, tune, wide, keep))
+        let l = near.unwrap_or_else(|| look(x, rate, iq, tune, wide, keep));
+        if l.report.state == State::Proved || !iq {
+            return l;
+        }
+        // Without a box, the tone at an upper sideband signal has the views.
+        let (centre, width) = if tune.auto { (1500.0, FULL) } else { (tune.centre, tune.width) };
+        let khz = s.view.lock().unwrap().khz;
+        look_vdsl(x, rate, centre, width, khz).unwrap_or(l)
     };
     let mut sent = Sent::default();
     let mut lock: Option<Lock> = None;
@@ -911,7 +932,7 @@ fn analyse(s: &Shared) {
         lock = None;
         if let Some(f) = &mut r.found {
             // The wide reader has no test for a channel.
-            if f.proved && f.mode != "hft-ull" {
+            if f.proved && !matches!(f.mode, "hft-ull" | "vdsl2") {
                 let offset = f.offset_hz;
                 lock = Some(Lock { mode: f.mode.to_string(), centre, offset, end: if name_only { now } else { end }, since: t0 });
             }
@@ -945,7 +966,10 @@ fn analyse(s: &Shared) {
                             let same = |o: &(f64, String)| o.1 == *l || cut && o.1.get(..2) == l.get(..2);
                             // A later look can read a weak ALE word in a different way.
                             let again = |o: &(f64, String)| ale && (o.0 - t).abs() < 0.1 && field(&o.1) == field(l);
-                            let old = sent.lines.iter().any(|o| (o.0 - t).abs() < if cut { 0.5 } else { 1.5 } && same(o) || again(o));
+                            // The tones of a line stay the same for a long time.
+                            let tones = l.starts_with("Tones: ");
+                            let old =
+                                sent.lines.iter().any(|o| (tones || (o.0 - t).abs() < if cut { 0.5 } else { 1.5 }) && same(o) || again(o));
                             if !old {
                                 sent.lines.push((t, l.clone()));
                             }
@@ -971,7 +995,7 @@ fn analyse(s: &Shared) {
                         v.items.push(Item { t, out: i.out });
                     }
                 }
-                sent.lines.retain(|l| l.0 > t0 - 5.0);
+                sent.lines.retain(|l| l.0 > t0 - 5.0 || l.1.starts_with("Tones: "));
             }
         } else {
             v.view = None;

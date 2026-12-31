@@ -1185,7 +1185,8 @@ impl App {
             ui.label(RichText::new("Inactive, per the wiki").color(DIM).size(11.0));
         }
         ui.label(RichText::new(format!("{}, {:.0} Hz", e.modulation, e.width_hz)).color(DIM).size(11.0));
-        ui.hyperlink_to(RichText::new("Signal Identification Wiki").size(11.0), &e.wiki);
+        let site = if e.wiki.contains("sigidwiki") { "Signal Identification Wiki" } else { "Wikipedia" };
+        ui.hyperlink_to(RichText::new(site).size(11.0), &e.wiki);
     }
 
     fn decoder(&mut self, ui: &mut Ui) {

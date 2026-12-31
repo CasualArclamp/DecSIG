@@ -9,7 +9,7 @@ shows its symbols at 60 Hz and decodes it.
 
 Inputs: files, sound card (audio, IF or I/Q), KiwiSDR and [SDR receivers](docs/RADIOS.md).
 
-DecSIG names [83 modes](docs/MODES.md):
+DecSIG names [84 modes](docs/MODES.md):
 
 - Military: 2G, 3G and 4G ALE (with the stations and the messages of 2G calls), ALIS, STANAG, MIL-STD-188-110, Link-11, Link-22.
 - CIS: 25 modes with phase modulation or tones.
@@ -18,6 +18,7 @@ DecSIG names [83 modes](docs/MODES.md):
 - Radars: Kontayner, PLUTO II, Foghorn, ROTHR, JORN, SuperDARN and others, with a view of
   the delay and the Doppler shift.
 - HF trading links: FMCW, comb and OQPSK.
+- Interference: VDSL2 broadband that leaks from telephone lines, with the state of each tone.
 - General: CW, RTTY, PSK31, FT8, SITOR, DSC, HFDL (with an aircraft list and a map), WEFAX,
   DRM and packet radio.
 

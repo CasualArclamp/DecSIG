@@ -452,3 +452,26 @@ One real recording tests this mode: 82 s from 3826.0 kHz USB. DecSIG gives the n
 - DecSIG reads the layout with four sections in a frame only. The layouts with 1, 3 and 8
   sections have no name yet.
 - The output is raw bits. DecSIG does not decrypt.
+
+## VDSL2 leakage
+
+The signal came from an RTL-SDR Blog V4 with an HF antenna. A block of noise went from 9.149
+to 11.96 MHz.
+
+| Property | Measured | VDSL2 |
+| --- | --- | --- |
+| Distance of the tones | 4312.2 and 4312.7 Hz | 4312.5 Hz |
+| Symbol rate | 3999.9 Bd | 4000 Bd |
+| Superframe | 257 symbols | 257 symbols |
+
+- A proof needs the guard time at 4000 Bd, and a sync symbol that comes again each 257 symbols.
+- Three clips from the block get the name. A clip below the block does not.
+- Live on 9152 kHz, each look gave the name. DecSIG showed tones 2118, 2120 and 2121 as off.
+- Six other I/Q recordings (STANAG 4285, trading links and a radar) keep their correct names.
+- Most tones have four points. DecSIG shows the raw bits of one tone, one superframe in a row.
+- DecSIG does not decode the traffic. The line can belong to a different person.
+- A separate script made a map from 0.2 to 17.3 MHz. Tones 2119 to 2773 (9.138 to 11.959 MHz)
+  are clear: 449 have four points and 160 have two points. 29 tones near 10.5 MHz are off,
+  because the received level has a dip there.
+- The same symbol rate is weak near 5.0 MHz, which is the other upstream band.
+- One line only was available. Lines with other settings had no test.

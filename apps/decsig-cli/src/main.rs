@@ -9,7 +9,7 @@ static MEMORY: mimalloc::MiMalloc = mimalloc::MiMalloc;
 use decsig_dsp::chan::{model, models, pass};
 use decsig_dsp::file::{Kind, Recording, read, write_audio};
 use decsig_dsp::{C32, FS, Rng, channel, spec};
-use decsig_engine::identify::{AUDIO_CENTRES, BROADCAST, identify, identify_wide, is_wide, name};
+use decsig_engine::identify::{AUDIO_CENTRES, BROADCAST, identify, identify_vdsl, identify_wide, is_wide, name};
 use decsig_engine::live::{Live, Source, radio};
 use decsig_engine::{Report, State, measure};
 use decsig_modes::codes::{self, Code};
@@ -67,6 +67,17 @@ fn select(r: &Recording, centre: Option<f64>, width: Option<f64>) -> (Vec<C32>, 
 }
 
 fn run(r: &Recording, centre: Option<f64>, width: Option<f64>) -> (Report, f64) {
+    let found = run_radio(r, centre, width);
+    if found.0.state == State::Proved || !r.iq {
+        return found;
+    }
+    let part = &r.x[r.x.len().saturating_sub((r.rate * 1.5) as usize)..];
+    let c = centre.unwrap_or(1500.0);
+    identify_vdsl(part, r.rate, c, width.unwrap_or(40_000.0), None).map_or(found, |v| (v, c))
+}
+
+/// All modes that come through the air.
+fn run_radio(r: &Recording, centre: Option<f64>, width: Option<f64>) -> (Report, f64) {
     if r.rate > 20_000.0 {
         let part = &r.x[r.x.len().saturating_sub((r.rate * 1.5) as usize)..];
         let n = ((r.rate / 50.0) as usize).max(64);
