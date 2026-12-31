@@ -463,6 +463,8 @@ struct Lock {
 fn pause(mode: &str) -> f64 {
     match mode {
         "ft8" => 16.0,
+        // The time slots of other stations are between the bursts.
+        "link-22" => 9.0,
         "cw" | "dsc" | "hfdl" | "packet-300" | "packet-1200" => 5.0,
         "ale-2g" | "ale-3g" | "ale-4g" => 2.5,
         _ => 2.0,

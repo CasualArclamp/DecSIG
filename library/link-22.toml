@@ -1,0 +1,9 @@
+name = "Link-22"
+group = "Military and diplomatic"
+modulation = "PSK"
+width_hz = 2750
+baud = [2400.0]
+frame_ms = 112.5
+users = "NATO navies"
+description = "Tactical data link in time slots, the replacement for Link-11. Bursts of 1.8 s with 15 frames."
+wiki = "https://www.sigidwiki.com/wiki/Link-22"

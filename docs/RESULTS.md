@@ -14,7 +14,7 @@ AWGN:
 | PSK31, FT8, SITOR-B, DSC, 2G ALE, HFDL | 10 | 10 | 10 | 10 |
 | STANAG 4285, STANAG 4529 | 10 | 10 | 10 | 10 |
 | MIL-STD-188-110 serial, STANAG 4539 | 10 | 10 | 10 | 10 |
-| 3G ALE, Link-11 SLEW, CIS-1200, CIS-3000 | 10 | 10 | 10 | 10 |
+| 3G ALE, Link-11 SLEW, Link-22, CIS-1200, CIS-3000 | 10 | 10 | 10 | 10 |
 | STANAG 4415 | 7 | 8 | 10 | 10 |
 | CIS-12 | 0 | 0 | 10 | 10 |
 | Link-11 CLEW | 0 | 0 | 0 | 10 |
@@ -59,7 +59,7 @@ Fading (ITU-R F.1487, mid-latitude, moderate):
 |---|---|---|---|---|
 | FT8, 2G ALE, STANAG 4285, STANAG 4529 | 10 | 10 | 10 | 10 |
 | STANAG 4539 | 10 | 10 | 10 | 10 |
-| 3G ALE, Link-11 SLEW, CIS-1200, CIS-3000 | 10 | 10 | 10 | 10 |
+| 3G ALE, Link-11 SLEW, Link-22, CIS-1200, CIS-3000 | 10 | 10 | 10 | 10 |
 | Link-11 CLEW | 0 | 0 | 6 | 10 |
 | DRM, 10 kHz | 0 | 0 | 0 | 9 |
 | MIL-STD-188-110 serial | 9 | 10 | 10 | 10 |
@@ -417,3 +417,19 @@ An echo can cut the spectrum of a wide trading link. The "Auto" box then took on
 the signal, and the name became "unknown". DecSIG now keeps the band of a proved wide
 signal and tests it first. In three recordings of trading links, the number of changes to
 "unknown" went from 27 to 1. The last one is the first look, before the signal has a name.
+
+## Link-22
+
+One real recording tests this mode: 82 s from 3826.0 kHz USB. DecSIG gives the name
+"Link-22", and each burst has 15 frames.
+
+- A burst has a preamble of 203 symbols and 15 frames of 270 symbols. The sum is 1.772 s,
+  which agrees with the measured length.
+- The known symbols come from this same recording. This is not an independent proof. They
+  were equal in the 9 bursts that were compared.
+- The frame layout agrees with the
+  [I-56578 analysis](https://i56578-swl.blogspot.com/2018/06/tdma-waveforms-stanag-4539-annex-d-and.html)
+  of the Link-22 waveforms.
+- DecSIG reads the layout with four sections in a frame only. The layouts with 1, 3 and 8
+  sections have no name yet.
+- The output is raw bits. DecSIG does not decrypt.
