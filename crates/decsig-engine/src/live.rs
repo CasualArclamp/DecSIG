@@ -618,6 +618,8 @@ fn pause(mode: &str) -> f64 {
         "ft8" => 16.0,
         // The time slots of other stations are between the bursts.
         "link-22" => 9.0,
+        // The bursts come each 4 to 6 s.
+        "chn-ofdm-30" => 8.0,
         // A ground station sends its squitter each 32 s.
         "hfdl" => 35.0,
         "cw" | "dsc" | "packet-300" | "packet-1200" => 5.0,

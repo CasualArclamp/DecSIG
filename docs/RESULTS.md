@@ -51,7 +51,8 @@ AWGN:
 | Foghorn | 0 | 0 | 3 | 10 |
 | ROTHR | 0 | 5 | 6 | 8 |
 | SkyOFDM | 0 | 0 | 10 | 10 |
-| CHN 4+4, CHN OFDM-30 | 0 | 0 | 0 | 10 |
+| CHN 4+4 | 0 | 0 | 0 | 10 |
+| CHN OFDM-30 | 0 | 10 | 10 | 10 |
 
 Fading (ITU-R F.1487, mid-latitude, moderate):
 
@@ -124,7 +125,7 @@ before the change.
 ## Real clips
 
 The score uses the audio clips of the Signal Identification Wiki that were on
-the computer: 852, 30 s maximum of each. 239 clips are "proved":
+the computer: 852, 30 s maximum of each. 243 clips are "proved":
 
 - The names agree with the wiki names for almost all of these clips.
 - One selective call of ITU-R M.493-4 shows as DSC, which uses related symbols.
@@ -137,7 +138,7 @@ the computer: 852, 30 s maximum of each. 239 clips are "proved":
   STANAG 4539, but their file names do not confirm it.
 
 The score ran for all clips after the radars and the data modes came in. No clip lost its proved name.
-166 clips are "probable". This state is not reliable: some of these names are
+163 clips are "probable". This state is not reliable: some of these names are
 wrong.
 
 ## Radars and sounders
@@ -184,9 +185,18 @@ signals.
 | CLOVER-2500 | 1 of 1 |
 | ALIS | 1 of 1: 56 of 59 blocks have the correct fixed bits |
 | CHN 4+4 | 3 of 3 |
-| CHN OFDM-30 | 1 proved, 3 "probable" |
+| CHN OFDM-30 | 5 of 5 |
 | SkyOFDM | 1 of 1. The rule comes from this same clip |
 | JPN OFDM-30+1+2 | No recording was available: "probable" at most |
+
+Each CHN OFDM-30 burst starts with four tones, 600 Hz apart, for 0.5 s. They have QPSK with
+60 Bd. DecSIG tests this start, so a weak or short burst also gets its name:
+
+- In moderate fading, the results are 3, 10, 10 and 10 of 10 at -5, 0, 5 and 10 dB.
+- The start symbols are the same in all bursts of one recording. Two different
+  recordings had the same symbols, and the others did not.
+- No other clip of the 852 passes the test of the start.
+- The pilot is 75 Hz above the highest carrier, or below the lowest one in mirrored audio.
 
 The output of these modes is the name and the symbols, with raw bits for some of them.
 

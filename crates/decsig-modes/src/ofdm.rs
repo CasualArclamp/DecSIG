@@ -93,6 +93,11 @@ fn fold(z: &[C32], symbol: f64, guard: f64) -> Fit {
 }
 
 fn find(x: &[C32], k: &Kind) -> Option<Found> {
+    find_at(x, k, None)
+}
+
+/// `lowest` is the lowest carrier, if a start sequence gave it.
+fn find_at(x: &[C32], k: &Kind, lowest: Option<f64>) -> Option<Found> {
     let delay = (FS / k.spacing).round() as usize;
     // The Chinese modem sends short bursts.
     let part = (if k.id == "chn-ofdm-30" { 2.0 } else { 6.0 } * FS) as usize;
@@ -185,9 +190,13 @@ fn find(x: &[C32], k: &Kind) -> Option<Found> {
         .collect();
     // The place of the carriers: the largest step between inside and outside.
     let level = |a: usize, b: usize| power[a..b].iter().map(|p| p.max(1e-20).ln()).sum::<f32>() / (b - a).max(1) as f32;
-    let first = (2..power.len().checked_sub(k.tones + 2)?).max_by(|a, b| {
-        let v = |a: usize| level(a, a + k.tones) - 0.5 * (level(a - 2, a) + level(a + k.tones, a + k.tones + 2));
-        v(*a).total_cmp(&v(*b))
+    let places = 2..power.len().checked_sub(k.tones + 2)?;
+    let known = lowest.map(|f| ((f - fine) / k.spacing).round() as i64 + half).filter(|a| places.contains(&(*a as usize)));
+    let first = known.map(|a| a as usize).or_else(|| {
+        places.max_by(|a, b| {
+            let v = |a: usize| level(a, a + k.tones) - 0.5 * (level(a - 2, a) + level(a + k.tones, a + k.tones + 2));
+            v(*a).total_cmp(&v(*b))
+        })
     })?;
     let inside = level(first, first + k.tones).exp();
     let on = power[first..first + k.tones].iter().filter(|p| **p > 0.1 * inside).count();
@@ -321,9 +330,14 @@ fn make(k: &Kind, r: &mut Rng, secs: f64) -> Vec<C32> {
         }
     }
     // The pilot.
-    let p = -first + 3.0 * k.spacing;
+    let p = -first + if k.id == "chn-ofdm-30" { 1.0 } else { 3.0 } * k.spacing;
     x.iter_mut().enumerate().for_each(|(j, v)| *v += turn(p * j as f64 / FS) * 2.0);
     x
+}
+
+/// The carriers of a burst of the Chinese modem, from the place that its start gives.
+pub fn chn30_body(x: &[C32], lowest: f64) -> Option<Found> {
+    find_at(x, &KINDS[8], Some(lowest))
 }
 
 macro_rules! kinds {

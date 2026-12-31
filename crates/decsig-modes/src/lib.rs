@@ -10,6 +10,7 @@ pub mod alis;
 pub mod arq;
 pub mod blind;
 pub mod burst;
+pub mod chn30;
 pub mod chn44;
 pub mod cis;
 pub mod cisfsk;
@@ -201,7 +202,7 @@ pub fn all() -> &'static [Mode] {
         Mode { id: "packet-1200", width: 2600.0, seconds: 3.0, generate: packet_radio::generate_1200, test: packet_radio::test_1200 },
         Mode { id: "alis", width: 600.0, seconds: 5.0, generate: alis::generate, test: alis::test },
         Mode { id: "chn-4+4", width: 2900.0, seconds: 4.0, generate: chn44::generate, test: chn44::test },
-        Mode { id: "chn-ofdm-30", width: 2900.0, seconds: 4.0, generate: ofdm::chn30, test: ofdm::test_chn30 },
+        Mode { id: "chn-ofdm-30", width: 2900.0, seconds: 4.0, generate: chn30::make, test: chn30::test },
         Mode { id: "skyofdm", width: 2900.0, seconds: 7.0, generate: ofdm::sky28, test: ofdm::test_sky },
         Mode { id: "jpn-ofdm-30", width: 2900.0, seconds: 7.0, generate: ofdm::jpn30, test: ofdm::test_jpn30 },
         Mode { id: "clover-ii", width: 1000.0, seconds: 4.0, generate: clover::clover_ii, test: clover::test_ii },
