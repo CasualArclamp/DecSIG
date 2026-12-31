@@ -107,6 +107,8 @@ struct Shared {
     view: Mutex<View1>,
     memory: Mutex<Memory>,
     tune: Mutex<(Tune, u64)>,
+    /// A new frequency for the receiver, kHz.
+    dial: Mutex<Option<f64>>,
     stop: AtomicBool,
 }
 
@@ -127,6 +129,7 @@ impl Live {
             view: Mutex::new(View1 { status: "opening".into(), fresh: true, ..Default::default() }),
             memory: Mutex::new(Memory { x: vec![], base: 0 }),
             tune: Mutex::new((Tune { centre: 0.0, width: 8000.0, auto: true }, 0)),
+            dial: Mutex::new(None),
             stop: AtomicBool::new(false),
         });
         let s = shared.clone();
@@ -157,6 +160,11 @@ impl Live {
 
     pub fn tune(&self) -> Tune {
         self.shared.tune.lock().unwrap().0
+    }
+
+    /// Tune the receiver to a new frequency on the open connection. Only a KiwiSDR can do this.
+    pub fn set_dial(&self, khz: f64) {
+        *self.shared.dial.lock().unwrap() = Some(khz);
     }
 
     /// A second reader of the source, for the Monitor.
@@ -386,13 +394,27 @@ fn run_card(s: &Shared, name: &str, feed: Feed, khz: Option<f64>) -> Result<(), 
     Ok(())
 }
 
-fn run_kiwi(s: &Shared, address: &str, khz: f64) -> Result<(), String> {
+fn run_kiwi(s: &Shared, address: &str, mut khz: f64) -> Result<(), String> {
     let mut cfg = KiwiConfig::new(KiwiAddress::parse(address).map_err(|e| format!("{e:?}"))?, khz);
     cfg.ident = "DecSIG".into();
     (cfg.low_cut_hz, cfg.high_cut_hz) = (-5900, 5900);
     let k = KiwiStream::start(cfg);
     let mut p: Option<(Painter, f64)> = None;
     while !s.stop.load(Ordering::Relaxed) {
+        let dial = s.dial.lock().unwrap().take();
+        if let Some(new) = dial.filter(|f| *f != khz) {
+            khz = new;
+            k.tune(khz);
+            // The old samples are from a different frequency: no look goes across the change.
+            {
+                let mut v = s.view.lock().unwrap();
+                v.cut = v.now;
+                v.khz = v.khz.map(|_| khz);
+                v.report = None;
+                v.rows.clear();
+            }
+            s.tune.lock().unwrap().1 += 1;
+        }
         let v = k.read_blocking(2048, Duration::from_millis(200)).map_err(|e| e.0)?;
         let st = k.status();
         if st.state == KiwiState::Failed {
@@ -789,6 +811,31 @@ mod tests {
 
     /// The live tests must keep up with the clock, so they run one at a time.
     static ONE: Mutex<()> = Mutex::new(());
+
+    /// The receiver gets a new frequency on the same connection.
+    #[test]
+    fn a_receiver_gets_a_new_frequency() {
+        use decdrm_kiwi::mock::{MockConfig, MockKiwi};
+        let kiwi = MockKiwi::start(MockConfig { paced: true, ..Default::default() }).unwrap();
+        let live = Live::start(Source::Kiwi { address: kiwi.address(), khz: 8453.0 }, 1.0);
+        let wait = |ok: &dyn Fn() -> bool| {
+            let clock = Instant::now();
+            while !ok() && clock.elapsed().as_secs() < 15 {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            assert!(ok(), "{}", live.view().status);
+        };
+        let sent = |f: &str| kiwi.commands().iter().any(|c| c.starts_with("SET mod=iq") && c.ends_with(f));
+        wait(&|| live.view().now > 1.0);
+        assert!(sent("freq=8453.000"));
+        live.set_dial(4724.5);
+        wait(&|| live.view().khz == Some(4724.5) && sent("freq=4724.500"));
+        let cut = live.view().cut;
+        assert!(cut > 0.9);
+        // The samples of the new frequency come after the change.
+        wait(&|| live.view().now > cut + 0.5);
+        assert_eq!(kiwi.connections(), 1);
+    }
 
     /// A second signal gets its name soon after it starts.
     #[test]

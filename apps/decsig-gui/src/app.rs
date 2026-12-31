@@ -57,8 +57,11 @@ impl Show {
     }
 }
 
+use crate::freq_display;
 use crate::history::History;
 use crate::look::PANEL;
+
+const DIAL_HEIGHT: f32 = 26.0;
 
 /// The window with the receivers that let apps connect.
 #[derive(Default)]
@@ -259,6 +262,10 @@ pub struct App {
     tone_cursor: Option<f64>,
     kiwi: String,
     kiwi_khz: String,
+    /// The frequency display, Hz. With a time, the change is not at the receiver yet.
+    dial: f64,
+    dial_at: Option<f64>,
+    on_kiwi: bool,
     kiwi_open: bool,
     about: bool,
     monitor: Option<Monitor>,
@@ -321,6 +328,9 @@ impl App {
             tone_cursor: None,
             kiwi: String::new(),
             kiwi_khz: "8453".into(),
+            dial: 8_453_000.0,
+            dial_at: None,
+            on_kiwi: false,
             kiwi_open: false,
             about: false,
             monitor: None,
@@ -353,6 +363,12 @@ impl App {
             Source::Card { name, .. } if name.is_empty() => "Sound card".into(),
             Source::Card { name, .. } => name.clone(),
         };
+        self.on_kiwi = false;
+        self.dial_at = None;
+        if let Source::Kiwi { khz, .. } = &s {
+            self.on_kiwi = true;
+            self.dial = khz * 1000.0;
+        }
         self.live = None;
         let listen = self.monitor.take().is_some();
         self.history.source(matches!(s, Source::File { .. }));
@@ -410,6 +426,12 @@ impl App {
         if self.rate == 0.0 && v.rate > 0.0 {
             // Audio has no signal below 0 Hz, and seldom above 5 kHz.
             self.span = if v.iq { (0.0, 1.0) } else { (0.5, (0.5 + 5000.0 / v.rate).min(1.0)) };
+        }
+        if self.khz.is_some() && self.khz != v.khz {
+            // The receiver has a new frequency: the old rows have a different scale.
+            self.waterfall.clear();
+            self.view = None;
+            self.band = None;
         }
         (self.rate, self.iq, self.khz, self.centre, self.cost) = (v.rate, v.iq, v.khz, v.centre, v.cost);
         (self.failed, self.view) = (v.failed, v.view.or(self.view));
@@ -533,6 +555,12 @@ impl App {
 
     fn header(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
+            if self.on_kiwi && self.live.is_some() {
+                // The digits are higher than the buttons: all of the row gets their height first.
+                let x = std::mem::take(&mut ui.spacing_mut().item_spacing.x);
+                ui.allocate_exact_size(vec2(0.0, DIAL_HEIGHT), Sense::hover());
+                ui.spacing_mut().item_spacing.x = x;
+            }
             ui.label(RichText::new("DecSIG").color(APP).size(15.0).strong());
             ui.label(RichText::new(env!("CARGO_PKG_VERSION")).color(DIM));
             ui.add_space(6.0);
@@ -576,7 +604,12 @@ impl App {
             }
             if self.kiwi_open {
                 ui.add(egui::TextEdit::singleline(&mut self.kiwi).hint_text("host:port").desired_width(190.0));
-                ui.add(egui::TextEdit::singleline(&mut self.kiwi_khz).desired_width(64.0));
+                let e = ui.add(egui::TextEdit::singleline(&mut self.kiwi_khz).desired_width(64.0));
+                let enter = e.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if let (true, true, Ok(khz)) = (enter, self.on_kiwi && self.live.is_some(), self.kiwi_khz.trim().parse::<f64>()) {
+                    self.dial_at = None;
+                    self.tune_kiwi(khz);
+                }
                 ui.label("kHz");
                 if let (true, Ok(khz)) = (ui.button("Connect").clicked() && !self.kiwi.trim().is_empty(), self.kiwi_khz.trim().parse()) {
                     self.open(Source::Kiwi { address: self.kiwi.trim().into(), khz });
@@ -589,11 +622,14 @@ impl App {
             if self.live.is_some() && ui.button(RichText::new("Stop").color(BAD)).on_hover_text(hint).clicked() {
                 self.stop();
             }
+            if self.on_kiwi {
+                self.dial_bar(ui);
+            }
             if let Some(l) = &self.live {
                 let t = l.tune();
                 let c = self.shown_centre();
                 let f = self.khz.map_or(format!("{c:.0} Hz"), |k| format!("{:.3} kHz", k + c / 1000.0));
-                ui.label(RichText::new(f).color(Color32::WHITE).size(15.0).strong());
+                ui.label(RichText::new(f).color(Color32::WHITE).size(15.0).strong()).on_hover_text("The centre of the selected signal");
                 if ui.selectable_label(t.auto, "Auto").on_hover_text("Follow the strongest signal").clicked() {
                     let b = self.band.unwrap_or(Band { centre: c, width: 3400.0 });
                     l.set_tune(Tune { auto: !t.auto, centre: b.centre, width: b.width });
@@ -609,6 +645,33 @@ impl App {
                 ui.add(egui::Label::new(RichText::new(&text).color(c)).truncate()).on_hover_text(text);
             });
         });
+    }
+
+    /// The frequency of the receiver. The receiver gets it after a short pause, so that a turn of
+    /// the wheel is one change.
+    fn dial_bar(&mut self, ui: &mut Ui) {
+        if self.live.is_none() {
+            return;
+        }
+        // A receiver with a converter goes above the HF band.
+        let (max, digits) = if self.dial > 32e6 { (9_999_999_999.0, 10) } else { (32e6, 8) };
+        let now = ui.input(|i| i.time);
+        if freq_display::show(ui, &mut self.dial, 10_000.0, max, digits, DIAL_HEIGHT) {
+            self.dial_at = Some(now);
+        }
+        ui.label(RichText::new("Hz").color(DIM));
+        if self.dial_at.is_some_and(|t| now - t > 0.25) {
+            self.dial_at = None;
+            self.tune_kiwi(self.dial / 1000.0);
+        }
+    }
+
+    fn tune_kiwi(&mut self, khz: f64) {
+        self.dial = khz * 1000.0;
+        self.kiwi_khz = format!("{khz}");
+        if let Some(l) = &self.live {
+            l.set_dial(khz);
+        }
     }
 
     /// Listen to the band of the decoder.

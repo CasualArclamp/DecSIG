@@ -34,6 +34,9 @@ Get the program for Windows or Linux from the
 - Select "Sound card", the input device and the type of signal, then "Start".
 - Select "KiwiSDR", then a receiver in the list. The list shows only receivers whose
   owners permit apps.
+- To tune the KiwiSDR, turn the wheel on a digit of the frequency display. You can also click
+  the top or the bottom half of a digit. Right click a digit to set it and all digits on its
+  right to zero.
 - Click a signal on the waterfall to select it, or drag to make a box. Drag an edge of the
   box to change it, and drag its top bar to move it. "Auto" finds the signal again.
 - Turn the wheel on the waterfall to zoom.
