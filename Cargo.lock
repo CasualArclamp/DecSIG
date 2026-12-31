@@ -751,7 +751,7 @@ dependencies = [
 
 [[package]]
 name = "decsig-cli"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "decsig-dsp",
  "decsig-engine",
@@ -762,7 +762,7 @@ dependencies = [
 
 [[package]]
 name = "decsig-dsp"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "num-complex",
  "rustfft",
@@ -771,7 +771,7 @@ dependencies = [
 
 [[package]]
 name = "decsig-engine"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "cpal",
  "decdrm-kiwi",
@@ -784,7 +784,7 @@ dependencies = [
 
 [[package]]
 name = "decsig-gui"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "decsig-dsp",
  "decsig-engine",
@@ -796,7 +796,7 @@ dependencies = [
 
 [[package]]
 name = "decsig-modes"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "decdrm-core",
  "decsig-dsp",
@@ -807,7 +807,7 @@ dependencies = [
 
 [[package]]
 name = "decsig-radio"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "decdab-core",
  "decdab-io",
@@ -2634,7 +2634,7 @@ dependencies = [
 
 [[package]]
 name = "potential_utf"
-version = "0.1.6"
+version = "0.1.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d83eb9bc6d8e5cf568e7a1101d60ee05e81ed50ea106026f3d18deeb046d7661"
 dependencies = [
