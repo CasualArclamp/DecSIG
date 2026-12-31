@@ -34,8 +34,8 @@ const QUIET: f64 = 1.2;
 const NEXT: f64 = 1.2;
 const NEWEST: f64 = 4.0;
 /// The part round the dial of a radio that Auto prefers, Hz. An upper sideband signal is above
-/// the dial.
-const NEAR: (f64, f64) = (-2500.0, 4000.0);
+/// the dial. HFDL has its channels 3 kHz apart, so the next one must stay out.
+const NEAR: (f64, f64) = (-2500.0, 3000.0);
 /// A window starts at a multiple of this, so that fax lines keep their place.
 const GRID: f64 = 2.0;
 pub const ROWS_PER_SECOND: f64 = 30.0;
@@ -629,20 +629,39 @@ fn look_wide(x: &[C32], rate: f64, centre: f64, width: f64) -> Option<Look> {
     Some(Look { report, centre, width })
 }
 
+impl Look {
+    /// The centre of the signal in the source, Hz.
+    fn signal(&self) -> f64 {
+        self.centre + self.report.found.as_ref().map_or(0.0, |f| f.offset_hz)
+    }
+}
+
 /// Auto for a radio: a signal at the dial is more important than a stronger one far from it.
 fn look_near(x: &[C32], rate: f64, wide: bool) -> Option<Look> {
     let n = ((rate / 10.0) as usize).max(64);
     let bin = rate / n as f64;
     let at = |hz: f64| (hz / bin + (n / 2) as f64).clamp(0.0, (n - 1) as f64) as usize;
     let found = band_near(&spec::psd(x, n), bin, (at(NEAR.0), at(NEAR.1)));
-    let centre = found.map_or((NEAR.0 + NEAR.1) / 2.0, |(a, b, _)| ((a + b) as f64 / 2.0 - (n / 2) as f64) * bin);
     if found.is_some_and(|(a, b, _)| (b - a) as f64 * bin > 11_000.0) {
         return None;
     }
-    let width = if wide { BROADCAST } else { CHANNEL };
-    let l = Look { report: identify_in(&channel(x, rate, centre, width), &[0.0], None), centre, width };
+    let ends = found.map(|(a, b, _)| ((a as f64 - (n / 2) as f64) * bin, (b as f64 - (n / 2) as f64) * bin));
+    let found = found.map(|(a, b, _)| ((a + b) as f64 / 2.0 - (n / 2) as f64) * bin).filter(|c| is_near(*c));
+    let look = |centre: f64, width: f64| Look { report: identify_in(&channel(x, rate, centre, width), &[0.0], None), centre, width };
+    let proved = |l: &Look| l.report.state == State::Proved;
+    let mut l = look(found.unwrap_or((NEAR.0 + NEAR.1) / 2.0), if wide { BROADCAST } else { CHANNEL });
+    // The next channel is in the filter too, or in the same band. Leave it out.
+    let joined = ends.is_some_and(|(a, b)| a < NEAR.0 - 1000.0 || b > NEAR.1 + 1000.0);
+    if !proved(&l) && joined || proved(&l) && !is_near(l.signal()) {
+        let (a, b) = ends.map(|(a, b)| (a.max(NEAR.0), b.min(NEAR.1))).filter(|(a, b)| b - a > 500.0).unwrap_or(NEAR);
+        l = look((a + b) / 2.0, b - a);
+    }
     // With no visible signal at the dial, only a proof counts.
-    (found.is_some() || l.report.state == State::Proved).then_some(l)
+    (is_near(l.signal()) && (found.is_some() || proved(&l))).then_some(l)
+}
+
+fn is_near(hz: f64) -> bool {
+    (NEAR.0..=NEAR.1).contains(&hz)
 }
 
 fn look(x: &[C32], rate: f64, iq: bool, tune: Tune, wide: bool, keep: Option<f64>) -> Look {
@@ -829,8 +848,7 @@ fn analyse(s: &Shared) {
                 }
             }
             // A proved signal at the dial takes the box from one that is far from it.
-            let far = l.centre < NEAR.0 - CHANNEL / 2.0 || l.centre > NEAR.1 + CHANNEL / 2.0;
-            if s.near && tune.auto && far && !name_only {
+            if s.near && tune.auto && !is_near(l.centre + l.offset) && !name_only {
                 let (x, t0) = part(newest);
                 if let Some(l) = look_near(&x, rate, false).filter(|l| l.report.state == State::Proved) {
                     name_only = true;
@@ -930,6 +948,14 @@ fn analyse(s: &Shared) {
                             let old = sent.lines.iter().any(|o| (o.0 - t).abs() < if cut { 0.5 } else { 1.5 } && same(o) || again(o));
                             if !old {
                                 sent.lines.push((t, l.clone()));
+                            }
+                            !old
+                        }
+                        Out::Plane(p) => {
+                            let key = format!("{p:?}");
+                            let old = sent.lines.iter().any(|o| (o.0 - t).abs() < 1.5 && o.1 == key);
+                            if !old {
+                                sent.lines.push((t, key));
                             }
                             !old
                         }
@@ -1091,6 +1117,11 @@ mod tests {
         assert_eq!((l.report.state, l.report.top().unwrap().entry.id.as_str()), (State::Proved, "stanag-4285"));
         // The carrier alone is not at the dial, thus the usual search takes it.
         assert!(look_near(&without, RATE, false).is_none());
+        // A stronger signal of the same type in the next channel does not take the box.
+        let next: Vec<C32> = with.iter().enumerate().map(|(k, v)| *v + up[(k + 9000) % up.len()] * turn(4400.0, k) * 2.0).collect();
+        let l = look_near(&next, RATE, false).unwrap();
+        assert_eq!(l.report.state, State::Proved);
+        assert!((l.signal() - 1400.0).abs() < 60.0, "{} Hz, {:?}", l.signal(), l.report.top().map(|t| &t.entry.id));
         let auto = Tune { auto: true, centre: 0.0, width: 0.0 };
         assert!((look(&without, RATE, true, auto, false, None).centre + 9000.0).abs() < 60.0);
     }

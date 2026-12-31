@@ -7,7 +7,7 @@ that receiver. DecSIG keeps the settings.
 - Click or drag in the strip to tune. Turn the wheel to zoom.
 - Use the frequency display for an exact frequency.
 - The coloured row shows the names of the bands (ITU table, amateur bands at their widest).
-- Auto prefers a signal from 2.5 kHz below to 4 kHz above the dial. With no signal there, it
+- Auto prefers a signal from 2.5 kHz below to 3 kHz above the dial. With no signal there, it
   takes the strongest one in the channel.
 - A new rate or width starts the receiver again.
 

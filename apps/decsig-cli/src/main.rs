@@ -13,6 +13,7 @@ use decsig_engine::identify::{AUDIO_CENTRES, BROADCAST, identify, identify_wide,
 use decsig_engine::live::{Live, Source, radio};
 use decsig_engine::{Report, State, measure};
 use decsig_modes::codes::{self, Code};
+use decsig_modes::fleet::{Fleet, place};
 use decsig_modes::{Found, Out, all, mode};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -98,6 +99,7 @@ fn run(r: &Recording, centre: Option<f64>, width: Option<f64>) -> (Report, f64) 
 fn watch(source: Source, speed: f64, code: &str, seconds: f64) {
     let live = Live::start(source, speed);
     let (mut last, mut seen, mut data) = (String::new(), 0, vec![]);
+    let mut fleet = Fleet::default();
     loop {
         std::thread::sleep(std::time::Duration::from_millis(20));
         let mut v = live.view();
@@ -107,6 +109,7 @@ fn watch(source: Source, speed: f64, code: &str, seconds: f64) {
             match i.out {
                 Out::Data(b) => data.extend(b),
                 Out::Line(l) => println!("{:7.1} s  {l}", i.t),
+                Out::Plane(p) => fleet.add(i.t, &p),
                 _ => {}
             }
         }
@@ -133,7 +136,18 @@ fn watch(source: Source, speed: f64, code: &str, seconds: f64) {
             break;
         }
     }
-    if let Ok(t) = decode(&data, code) {
+    if !fleet.0.is_empty() {
+        println!("Aircraft: ICAO | flight | registration | station | position | last | message");
+    }
+    for r in &fleet.0 {
+        let p = &r.plane;
+        let icao = p.icao.map_or("-".into(), |i| format!("{i:06X}"));
+        let at = p.at.map_or("-".into(), |a| place(a.0, a.1));
+        println!("{icao}|{}|{}|{}|{at}|{:.0} s|{}", p.flight, p.reg, p.station, r.t, p.what);
+    }
+    if fleet.0.is_empty()
+        && let Ok(t) = decode(&data, code)
+    {
         println!("{t}");
     }
 }
@@ -155,6 +169,7 @@ fn text(f: &Found) -> String {
             Out::Bits(_) if corrected => {}
             Out::Bits(b) | Out::Data(b) => s += &format!("{:7.1} s  {}\n", i.t, b.iter().map(|b| char::from(b'0' + b)).collect::<String>()),
             Out::Row(_) => rows += 1,
+            Out::Plane(_) => {}
         }
     }
     if rows > 0 {

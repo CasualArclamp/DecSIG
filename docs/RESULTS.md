@@ -384,6 +384,25 @@ generated STANAG 4285 signal after 2G ALE gets its name in 1.3 s.
 - KiwiSDR, 8453 kHz: STANAG 4285, "probable".
 - The window draws at about 60 Hz. It used 0.6 of one CPU core and 200 MB.
 
+## The aircraft of HFDL
+
+While the signal is HFDL, a map and a list of aircraft take the place of the autocorrelation,
+the baud lines and the bit raster. They go away when DecSIG proves a different mode, when the
+receiver tunes to a new frequency, or after five minutes with no HFDL signal.
+
+- The list joins the messages of one aircraft: flight, registration, ICAO address, position,
+  age, ground station and last message. A dash or an empty field was not in a message.
+- The number of an aircraft (for example "no. 186") is only good with one ground station.
+- The map shows the ground stations and each aircraft that sent a position. Turn the wheel to
+  zoom, drag to move, and double click to show all aircraft again.
+- DecSIG uses only data units with a correct check sum.
+
+Results:
+
+- Wiki clip, 300 bit/s: flight SU0107 at 55.85 N 33.76 E, near Moscow.
+- RTL-SDR Blog V4, 17916 kHz, eight minutes, 31 December 2026: 13 aircraft through Auckland.
+  Three sent a position. Most aircraft do not send one.
+
 ## The contents of ALE calls
 
 DecSIG joins the 2G ALE words into the fields of a call (MIL-STD-188-141C, Appendix A):

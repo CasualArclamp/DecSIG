@@ -18,7 +18,8 @@ DecSIG names [83 modes](docs/MODES.md):
 - Radars: Kontayner, PLUTO II, Foghorn, ROTHR, JORN, SuperDARN and others, with a view of
   the delay and the Doppler shift.
 - HF trading links: FMCW, comb and OQPSK.
-- General: CW, RTTY, PSK31, FT8, SITOR, DSC, HFDL, WEFAX, DRM and packet radio.
+- General: CW, RTTY, PSK31, FT8, SITOR, DSC, HFDL (with an aircraft list and a map), WEFAX,
+  DRM and packet radio.
 
 DecSIG also reads unknown signals. For PSK, OQPSK and two-tone FSK it gives the baud, the
 symbols, the autocorrelation and the bits.
@@ -79,7 +80,7 @@ If this software is useful to you, please think about a
 
 ## Licence
 
-GPL-3.0-or-later. See [LICENSE](LICENSE). The HFDL sequences follow
+GPL-3.0-or-later. See [LICENSE](LICENSE). The HFDL sequences and message fields follow
 [dumphfdl](https://github.com/szpajder/dumphfdl) (GPL-3.0-or-later). The FT8
 tables and message format follow [ft8_lib](https://github.com/kgoba/ft8_lib)
 (MIT). The military modem modes follow MIL-STD-188-110C and are checked

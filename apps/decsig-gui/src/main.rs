@@ -9,6 +9,7 @@
 #[global_allocator]
 static MEMORY: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
+mod aircraft;
 mod app;
 mod bands;
 mod freq_display;

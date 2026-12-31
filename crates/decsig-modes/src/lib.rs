@@ -20,6 +20,7 @@ pub mod drm;
 pub mod dsc;
 pub mod fax;
 pub mod fec;
+pub mod fleet;
 pub mod fsk;
 pub mod ft8;
 pub mod hfdl;
@@ -77,6 +78,8 @@ pub enum Out {
     Data(Vec<u8>),
     /// One line of a picture, black = 0.
     Row(Vec<u8>),
+    /// An aircraft of a message.
+    Plane(Box<fleet::Plane>),
 }
 
 /// One point of the symbol picture. Constellation: an equalised symbol.

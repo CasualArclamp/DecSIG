@@ -3,6 +3,7 @@
 //! The sequences and the frame layout follow dumphfdl (GPL-3.0-or-later, T. Lemiech).
 
 use crate::fec::{conv_encode, crc16, viterbi};
+use crate::fleet::{self, Plane, STATIONS};
 use crate::rls::{Rls, psk, refine, search, slice, soft};
 use crate::{Found, Item, Out, Point, View};
 use decsig_dsp::{C32, FS, Rng, mix, resample, shape};
@@ -141,26 +142,8 @@ pub fn generate(r: &mut Rng, secs: f64) -> Vec<C32> {
 }
 
 fn station(id: u8) -> String {
-    let name = match id {
-        1 => "San Francisco",
-        2 => "Molokai",
-        3 => "Reykjavik",
-        4 => "Riverhead",
-        5 => "Auckland",
-        6 => "Hat Yai",
-        7 => "Shannon",
-        8 => "Johannesburg",
-        9 => "Barrow",
-        10 => "Muan",
-        11 => "Albrook",
-        13 => "Santa Cruz",
-        14 => "Krasnoyarsk",
-        15 => "Al Muharraq",
-        16 => "Agana",
-        17 => "Canarias",
-        _ => return format!("ground station {id}"),
-    };
-    format!("{name} ({id})")
+    let name = STATIONS.iter().find(|s| s.0 == id);
+    name.map_or_else(|| format!("ground station {id}"), |s| format!("{} ({id})", s.1))
 }
 
 fn acars(d: &[u8]) -> Option<String> {
@@ -180,22 +163,23 @@ fn acars(d: &[u8]) -> Option<String> {
 }
 
 /// The text of a data unit when its check sum is correct.
-fn describe(b: &[u8]) -> Option<Vec<String>> {
+fn describe(b: &[u8]) -> Option<Vec<Out>> {
     let ok = |n: usize| b.len() >= n + 2 && crc16(&b[..n]).to_le_bytes() == b[n..n + 2];
     if b[0] & 1 == 0 {
-        return ok(64).then(|| vec![format!("Squitter from {}", station(b[1] & 0x7F))]);
+        return ok(64).then(|| vec![Out::Line(format!("Squitter from {}", station(b[1] & 0x7F)))]);
     }
     let down = b[0] & 2 != 0;
-    let mut sizes: Vec<u8> = vec![];
+    // The number of the aircraft and the size, for each data unit.
+    let mut sizes: Vec<(u8, u8)> = vec![];
     let hdr = if down {
         let n = usize::from(b[0] >> 2 & 0xF);
-        sizes.extend(b.get(6..6 + n)?);
+        sizes.extend(b.get(6..6 + n)?.iter().map(|s| (b[2], *s)));
         6 + n
     } else {
         let mut h = 2;
         for _ in 0..(b[0] >> 4 & 7) + 1 {
             let n = usize::from(b.get(h + 1)? >> 4);
-            sizes.extend(b.get(h + 2..h + 2 + n)?);
+            sizes.extend(b.get(h + 2..h + 2 + n)?.iter().map(|s| (b[h], *s)));
             h += 2 + n;
         }
         h
@@ -205,9 +189,10 @@ fn describe(b: &[u8]) -> Option<Vec<String>> {
     }
     let head =
         if down { format!("Aircraft {} to {}", b[2], station(b[1] & 0x7F)) } else { format!("{} to aircraft", station(b[1] & 0x7F)) };
+    let mut planes = vec![];
     let mut at = hdr + 2;
     let mut out = vec![];
-    for s in sizes {
+    for (link, s) in sizes {
         // A size octet holds the length less 1. The unit ends with its own check sum.
         let end = at + usize::from(s) + 1;
         let Some(d) = b.get(at..end) else { break };
@@ -215,30 +200,41 @@ fn describe(b: &[u8]) -> Option<Vec<String>> {
         if d.len() < 4 || crc16(&d[..d.len() - 2]).to_le_bytes() != d[d.len() - 2..] {
             continue;
         }
-        out.push(match d[0] {
-            0x0D | 0x1D => match acars(&d[1..d.len() - 2]) {
-                Some(a) if d.get(2) == Some(&0xFF) => format!("{head}, {a}"),
-                _ => format!("{head}, data, {} bytes", d.len() - 3),
+        let d = &d[..d.len() - 2];
+        // 255 = the aircraft has no number yet.
+        let mut plane = Plane { station: b[1] & 0x7F, link: Some(link).filter(|l| *l != 255), ..Default::default() };
+        fleet::read(d, down, &mut plane);
+        let more = fleet::text(&plane);
+        let more = if more.is_empty() { more } else { format!(", {more}") };
+        let line = match d[0] {
+            0x0D | 0x1D => match acars(&d[1..]) {
+                Some(a) if d.get(2) == Some(&0xFF) => a,
+                _ if plane.at.is_some() || !plane.flight.is_empty() => format!("report{more}"),
+                _ => format!("data, {} bytes", d.len() - 1),
             },
-            0x2F => format!("{head}, log-on denied"),
-            0x3F => format!("{head}, log-off request"),
-            0x4F => format!("{head}, log-on resume"),
-            0x5F => format!("{head}, log-on resume confirm"),
-            0x8F | 0xBF => format!("{head}, log-on request"),
-            0x9F => format!("{head}, log-on confirm"),
-            t => format!("{head}, unit type {t:02X}"),
-        });
+            0x2F => format!("log-on denied{more}"),
+            0x3F => format!("log-off request{more}"),
+            0x4F => format!("log-on resume{more}"),
+            0x5F => format!("log-on resume confirm{more}"),
+            0x8F | 0xBF => format!("log-on request{more}"),
+            0x9F => format!("log-on confirm{more}"),
+            t => format!("unit type {t:02X}"),
+        };
+        // The fields have their own columns.
+        plane.what = line.strip_suffix(more.as_str()).unwrap_or(&line).into();
+        out.push(format!("{head}, {line}"));
+        planes.push(Out::Plane(Box::new(plane)));
     }
     if out.is_empty() {
         out.push(head);
     }
-    Some(out)
+    Some(out.into_iter().map(Out::Line).chain(planes).collect())
 }
 
 struct Frame {
     kind: usize,
     points: Vec<Point>,
-    lines: Option<Vec<String>>,
+    lines: Option<Vec<Out>>,
     snr: f32,
 }
 
@@ -353,7 +349,7 @@ pub fn test(x: &[C32]) -> Option<Found> {
             .iter()
             .flat_map(|(t, f)| {
                 let t = t + (PREAMBLE + KINDS[f.kind].1 * 45) as f64 / BAUD;
-                f.lines.iter().flatten().map(move |l| Item { t, out: Out::Line(l.clone()) })
+                f.lines.iter().flatten().map(move |l| Item { t, out: l.clone() })
             })
             .collect(),
     })

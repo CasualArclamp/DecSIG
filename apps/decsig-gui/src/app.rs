@@ -57,6 +57,7 @@ impl Show {
     }
 }
 
+use crate::aircraft::Aircraft;
 use crate::freq_display;
 use crate::history::History;
 use crate::look::PANEL;
@@ -269,6 +270,7 @@ pub struct App {
     /// The source has a frequency display: a KiwiSDR or a radio.
     dialled: bool,
     radio: Radio,
+    aircraft: Aircraft,
     kiwi_open: bool,
     about: bool,
     monitor: Option<Monitor>,
@@ -335,6 +337,7 @@ impl App {
             dial_at: None,
             dialled: false,
             radio: Radio::new(shot.is_none()),
+            aircraft: Aircraft::default(),
             kiwi_open: false,
             about: false,
             monitor: None,
@@ -389,6 +392,7 @@ impl App {
             self.listen();
         }
         self.waterfall.clear();
+        self.aircraft = Aircraft::default();
         (self.report, self.view, self.khz, self.rate, self.clock) = (None, None, None, 0.0, 0.0);
         self.clear();
     }
@@ -444,6 +448,7 @@ impl App {
             self.waterfall.clear();
             self.view = None;
             self.band = None;
+            self.aircraft.moved();
         }
         (self.rate, self.iq, self.khz, self.centre, self.cost) = (v.rate, v.iq, v.khz, v.centre, v.cost);
         (self.failed, self.view) = (v.failed, v.view.or(self.view));
@@ -504,6 +509,7 @@ impl App {
                 let extra = self.data.len().saturating_sub(MOST_BITS);
                 self.data.drain(..extra);
             }
+            Out::Plane(p) => self.aircraft.fleet.add(i.t, &p),
             Out::Row(r) => {
                 self.rows.push_back(r);
                 if self.rows.len() > 1200 {
@@ -1460,11 +1466,22 @@ impl eframe::App for App {
             }
             inside(ui, results, |ui| self.result(ui));
             self.symbols(ui, cell(0, 1, 1));
-            self.acf(ui, cell(1, 2, 1));
-            self.baud(ui, cell(2, 3, 1));
+            let proved = self.report.as_ref().filter(|r| r.state == State::Proved).and_then(|r| r.top()).map(|t| t.entry.id.clone());
+            self.aircraft.mode(proved.as_deref(), self.clock);
+            let hfdl = self.aircraft.shown();
+            if hfdl {
+                self.aircraft.map(ui, cell(1, 3, 1), self.clock);
+            } else {
+                self.acf(ui, cell(1, 2, 1));
+                self.baud(ui, cell(2, 3, 1));
+            }
             inside(ui, card, |ui| self.card(ui));
             self.tones(ui, cell(0, 1, 2));
-            self.raster(ui, cell(1, 3, 2));
+            if hfdl {
+                self.aircraft.list(ui, cell(1, 3, 2), self.clock);
+            } else {
+                self.raster(ui, cell(1, 3, 2));
+            }
             {
                 let r = cell(3, 4, 2);
                 inside(ui, r, |ui| self.decoder(ui));
