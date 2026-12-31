@@ -410,3 +410,10 @@ prove these fields. The data of a BW2 burst is not decoded.
 
 An ALE signal could get the name "CIS MFSK-11" in the first seconds, because the tone
 distance and the speed are the same. The 11-tone name now needs more than 8 tones.
+
+## The Auto box on wide signals
+
+An echo can cut the spectrum of a wide trading link. The "Auto" box then took one part of
+the signal, and the name became "unknown". DecSIG now keeps the band of a proved wide
+signal and tests it first. In three recordings of trading links, the number of changes to
+"unknown" went from 27 to 1. The last one is the first look, before the signal has a name.

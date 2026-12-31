@@ -481,10 +481,30 @@ struct Look {
     width: f64,
 }
 
+/// The seconds that the wide reader uses.
+const WIDE: f64 = 1.5;
+/// A proved wide signal keeps its name during a fade of this time, s.
+const FADE: f64 = 4.0;
+
+/// The wide reader, for the end of `x`.
+fn look_wide(x: &[C32], rate: f64, centre: f64, width: f64) -> Option<Look> {
+    if width <= 11_000.0 {
+        return None;
+    }
+    let part = &x[x.len().saturating_sub((rate * WIDE) as usize)..];
+    let mut report = identify_wide(part, rate, centre, width)?;
+    let late = (x.len() - part.len()) as f64 / rate;
+    if let Some(f) = &mut report.found {
+        f.points.iter_mut().for_each(|p| p.t += late);
+        f.items.iter_mut().for_each(|i| i.t += late);
+    }
+    Some(Look { report, centre, width })
+}
+
 fn look(x: &[C32], rate: f64, iq: bool, tune: Tune, wide: bool, keep: Option<f64>) -> Look {
     // A signal that is wider than a channel, for example a trading link.
     if rate > 20_000.0 {
-        let part = &x[x.len().saturating_sub((rate * 1.5) as usize)..];
+        let part = &x[x.len().saturating_sub((rate * WIDE) as usize)..];
         let n = ((rate / 50.0) as usize).max(64);
         let bin = rate / n as f64;
         let (c, w) = if tune.auto {
@@ -493,15 +513,8 @@ fn look(x: &[C32], rate: f64, iq: bool, tune: Tune, wide: bool, keep: Option<f64
         } else {
             (tune.centre, tune.width)
         };
-        if w > 11_000.0
-            && let Some(mut report) = identify_wide(part, rate, c, w)
-        {
-            let late = (x.len() - part.len()) as f64 / rate;
-            if let Some(f) = &mut report.found {
-                f.points.iter_mut().for_each(|p| p.t += late);
-                f.items.iter_mut().for_each(|i| i.t += late);
-            }
-            return Look { report, centre: c, width: w };
+        if let Some(l) = look_wide(x, rate, c, w) {
+            return l;
         }
     }
     let centre = match (keep, tune.auto) {
@@ -547,6 +560,9 @@ fn analyse(s: &Shared) {
     let mut age = 0;
     // Looks with no name and no output.
     let mut nothing = 0;
+    // The band of a proved wide signal, and the time of its last proof. An echo can cut
+    // the spectrum, and then one part of it is the strongest band.
+    let mut held: Option<(f64, f64, f64)> = None;
     while !s.stop.load(Ordering::Relaxed) {
         let (tune, new) = *s.tune.lock().unwrap();
         let (now, rate, iq, ended, cut) = {
@@ -570,6 +586,7 @@ fn analyse(s: &Shared) {
         if changed {
             turn = new;
             lock = None;
+            held = None;
             begin = 0.0;
             sent = Sent::default();
         }
@@ -593,7 +610,14 @@ fn analyse(s: &Shared) {
         let mut result: Option<(Look, f64)> = None;
         // Nothing new goes to the window: the next look takes the full time.
         let mut name_only = false;
-        if let Some(l) = &lock {
+        held = held.filter(|h| tune.auto && h.2 >= cut);
+        if let Some((c, w, _)) = held {
+            let (x, t0) = part((now - WIDE).max(from));
+            result = look_wide(&x, rate, c, w).filter(|l| l.report.state == State::Proved).map(|l| (l, t0));
+        }
+        if result.is_some() {
+            // The wide signal is still there.
+        } else if let Some(l) = &lock {
             // With a proved mode, only its own test runs. It reads the old part again, so
             // that the error correction has all of a message.
             let old = s.view.lock().unwrap().report.clone();
@@ -682,6 +706,14 @@ fn analyse(s: &Shared) {
             let (x, t0) = part(from);
             (look(&x, rate, iq, tune, wide, lock.as_ref().map(|l| l.centre)), t0)
         });
+        if width > 11_000.0 && r.state == State::Proved {
+            held = Some((centre, width, now));
+        } else if r.state != State::Proved && held.is_some_and(|h| now - h.2 < FADE) {
+            s.view.lock().unwrap().looked = now;
+            continue;
+        } else {
+            held = None;
+        }
         age += 1;
         nothing = if r.found.is_none() && r.state == State::Unknown && !name_only { nothing + 1 } else { 0 };
         // DRM keeps the wide channel. Each other wide signal gets one look with it.
@@ -843,6 +875,45 @@ mod tests {
         // The samples of the new frequency come after the change.
         wait(&|| live.view().now > cut + 0.5);
         assert_eq!(kiwi.connections(), 1);
+    }
+
+    /// An echo makes a notch in a wide signal. Then one half of it does not take the box.
+    #[test]
+    fn an_echo_does_not_cut_a_wide_signal() {
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        let mut r = Rng::new(3);
+        // 6000 Bd at 12 kHz is 48000 Bd at 96 kHz.
+        const RATE: f64 = 96_000.0;
+        let chips: Vec<C32> =
+            (0..450_000).map(|k| C32::from_polar(1.0, std::f32::consts::FRAC_PI_2 * (2 * r.below(2) + k % 2) as f32)).collect();
+        let mut x = decsig_dsp::lowpass(&decsig_dsp::shape(&chips, 6000.0, 0.5), 2500.0, 600.0);
+        let start = 5 * RATE as usize;
+        for i in (start..x.len()).rev() {
+            x[i] = x[i] - x[i - 4] * 0.9;
+        }
+        let x = chan::pass(&x, &chan::model("awgn").unwrap(), 20.0, 0.0, 5);
+        // Without its past, the analyser takes one half.
+        let auto = Tune { auto: true, centre: 0.0, width: 0.0 };
+        assert!(look(&x[start..], RATE, true, auto, false, None).report.state != State::Proved);
+        let path = std::env::temp_dir().join(format!("decsig-wide-{}.wav", std::process::id()));
+        decsig_dsp::file::write_iq(&path, &x, RATE as u32).unwrap();
+        let live = Live::start(Source::File { path: path.clone(), kind: Kind::Iq, again: false }, 1.0);
+        let (clock, mut late) = (Instant::now(), 0);
+        while clock.elapsed().as_secs() < 40 {
+            std::thread::sleep(Duration::from_millis(50));
+            let v = live.view();
+            if v.ended {
+                break;
+            }
+            if v.now > 7.0 {
+                let top = v.report.as_ref().and_then(|r| r.top()).map(|t| t.entry.id.clone());
+                assert_eq!(top.as_deref(), Some("hft-ull"), "at {:.1} s", v.now);
+                assert!(v.width > 11_000.0, "{} Hz", v.width);
+                late += 1;
+            }
+        }
+        let _ = std::fs::remove_file(path);
+        assert!(late > 5);
     }
 
     /// A second signal gets its name soon after it starts.
