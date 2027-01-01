@@ -997,7 +997,14 @@ fn analyse(s: &Shared) {
                 lock = Some(Lock { mode: f.mode.to_string(), centre, offset, end: if name_only { now } else { end }, since: t0 });
             }
             v.view = Some(f.view);
-            let (points, items) = (std::mem::take(&mut f.points), std::mem::take(&mut f.items));
+            let (points, mut items) = (std::mem::take(&mut f.points), std::mem::take(&mut f.items));
+            // A window can start at any time, but the lines of a picture keep their place.
+            let line = items.first().map_or(0.0, |i| i.t);
+            for i in &mut items {
+                if let Out::Row(row) = &mut i.out {
+                    decsig_modes::fax::in_place(row, t0 + i.t, line);
+                }
+            }
             // Two looks can put the same item at slightly different times.
             let slack = match items.first().map(|i| &i.out) {
                 Some(Out::Row(_)) => 0.1,
@@ -1114,6 +1121,53 @@ mod tests {
         let _ = std::fs::remove_file(path);
         let good = got.matches(text.trim()).count();
         assert!(good >= 5, "{good} good lines in: {got}");
+    }
+
+    /// The lines of a fax keep their place, also when a window starts at any time.
+    #[test]
+    fn the_lines_of_a_fax_stay_in_place() {
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        // Noise first, then the phasing signal: each half second starts with a white pulse.
+        let mut r = Rng::new(7);
+        let mut p = 0f64;
+        let y: Vec<C32> = (0..(36.0 * FS) as usize)
+            .map(|i| {
+                let t = i as f64 / FS;
+                let white = (t / 0.5).fract() < 0.05;
+                p = (p + std::f64::consts::TAU * if white { 400.0 } else { -400.0 } / FS) % std::f64::consts::TAU;
+                let level = if t < 7.3 { 0.0 } else { 1.0 };
+                C32::new(p.cos() as f32, p.sin() as f32) * level + r.gauss() * 0.1
+            })
+            .collect();
+        let path = std::env::temp_dir().join(format!("decsig-fax-{}.wav", std::process::id()));
+        write_audio(&path, &y, FS as u32, 1900.0).unwrap();
+        let live = Live::start(Source::File { path: path.clone(), kind: Kind::Audio, again: false }, 2.0);
+        let (mut places, clock) = (vec![], Instant::now());
+        while clock.elapsed().as_secs() < 60 {
+            std::thread::sleep(Duration::from_millis(50));
+            let mut v = live.view();
+            for i in v.items.drain(..) {
+                if let Out::Row(r) = i.out {
+                    // The middle of the white points, on a circle.
+                    let n = r.len() as f32;
+                    let sum: C32 = r
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, v)| **v > 200)
+                        .map(|(k, _)| C32::from_polar(1.0, k as f32 / n * std::f32::consts::TAU))
+                        .sum();
+                    places.push((i.t, (sum.arg() / std::f32::consts::TAU).rem_euclid(1.0)));
+                }
+            }
+            if v.ended && v.looked >= v.now {
+                break;
+            }
+        }
+        let _ = std::fs::remove_file(path);
+        // The noise before the signal has no place.
+        places.retain(|p| p.0 > 8.0);
+        assert!(places.len() > 40, "{}", places.len());
+        assert!(places.iter().all(|p| (p.1 - 0.025).abs() < 0.02), "{places:.2?}");
     }
 
     /// The live tests must keep up with the clock, so they run one at a time.

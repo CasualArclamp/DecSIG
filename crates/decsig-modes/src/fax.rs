@@ -133,6 +133,16 @@ pub fn test(x: &[C32]) -> Option<Found> {
     })
 }
 
+/// Turn a line that ends at the time `end`, so that its points depend only on the clock and not
+/// on the start of the window. `line` is the time of one line.
+pub fn in_place(row: &mut [u8], end: f64, line: f64) {
+    if line > 0.0 && !row.is_empty() {
+        let k = (end / line).rem_euclid(1.0) * row.len() as f64;
+        let k = k.round() as usize % row.len();
+        row.rotate_right(k);
+    }
+}
+
 /// Lines that a page keeps: two charts.
 const KEEP: usize = 3000;
 /// Lines of one check for the phasing signal.

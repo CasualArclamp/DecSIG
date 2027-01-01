@@ -543,3 +543,6 @@ that signal, or the exact edge is lost:
 - A running mean of one second goes away before the test of the line repeats.
 - A time signal with ticks also repeats each second. It is silent around each tick, so its lowest
   level in a line is 0.11 of the usual level. The fax clips have 0.92 or more.
+
+The live engine cuts the signal into windows, and a window can start at any time. Each line now
+goes to its place from its exact time, so the picture does not jump to the side between windows.
