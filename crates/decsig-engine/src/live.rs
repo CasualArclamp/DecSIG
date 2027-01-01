@@ -620,6 +620,8 @@ fn pause(mode: &str) -> f64 {
         "link-22" => 9.0,
         // The bursts come each 4 to 6 s.
         "chn-ofdm-30" => 8.0,
+        // White parts of a chart have no lines that repeat.
+        "wefax" => 12.0,
         // A ground station sends its squitter each 32 s.
         "hfdl" => 35.0,
         "cw" | "dsc" | "packet-300" | "packet-1200" => 5.0,

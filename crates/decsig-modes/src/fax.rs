@@ -39,15 +39,28 @@ pub fn test(x: &[C32]) -> Option<Found> {
         (0..y.len()).map(|n| if n < 3 { 0.0 } else { (y[n] * y[n - 3].conj()).arg() / std::f32::consts::TAU * FS as f32 / 3.0 }).collect();
     let mut s: Vec<f32> = d.iter().step_by(7).copied().collect();
     s.sort_by(f32::total_cmp);
-    let (lo, hi) = (s[s.len() / 20], s[s.len() * 19 / 20]);
+    let (mut lo, mut hi) = (s[s.len() / 20], s[s.len() * 19 / 20]);
+    // The pulse of the phasing signal fills less than 5 % of a line.
+    let (low, high) = (s[s.len() / 50], s[s.len() * 49 / 50]);
+    if hi - lo < 0.6 * (high - low) {
+        (lo, hi) = (low, high);
+    }
     let (mid, span) = ((lo + hi) / 2.0, hi - lo);
     if !(250.0..1100.0).contains(&span) {
         return None;
     }
     let v: Vec<C32> = d.chunks_exact(5).map(|c| C32::new((c.iter().sum::<f32>() / 5.0 - mid).clamp(-500.0, 500.0), 0.0)).collect();
-    let mean = v.iter().sum::<C32>() / v.len() as f32;
-    let v: Vec<C32> = v.iter().map(|a| a - mean).collect();
     let rate = FS / 5.0;
+    // The mean of one second goes away: a black part before a white part is not a repeat.
+    let half = (rate / 2.0) as usize;
+    let mut sum = vec![0f64];
+    v.iter().for_each(|a| sum.push(sum[sum.len() - 1] + f64::from(a.re)));
+    let v: Vec<C32> = (0..v.len())
+        .map(|i| {
+            let (a, b) = (i.saturating_sub(half), (i + half).min(v.len()));
+            v[i] - ((sum[b] - sum[a]) / (b - a) as f64) as f32
+        })
+        .collect();
     let a = spec::acf(&v, (2.2 * rate) as usize);
     let peak = |t: f64| {
         let c = (t * rate).round() as usize;
@@ -70,6 +83,10 @@ pub fn test(x: &[C32]) -> Option<Found> {
     let t = 60.0 / lpm * rate;
     let inside = a[(0.12 * t) as usize..(0.88 * t) as usize].iter().copied().fold(0.0, f32::max);
     if inside > 0.9 * peak(60.0 / lpm) {
+        return None;
+    }
+    // A time signal has ticks that repeat too, but it is silent before and after each tick.
+    if gap(&y, 60.0 / lpm * FS) < 0.5 {
         return None;
     }
     // A frequency-modulated signal has a constant level. Phase modulation does not.
@@ -294,6 +311,19 @@ impl Page {
     }
 }
 
+/// The lowest level in a line against the usual level, as a mean over all lines.
+fn gap(y: &[C32], line: f64) -> f32 {
+    const N: usize = 100;
+    let mut sum = [(0f32, 0f32); N];
+    for (i, v) in y.iter().enumerate() {
+        let s = &mut sum[((i as f64 / line).fract() * N as f64) as usize % N];
+        *s = (s.0 + v.norm(), s.1 + 1.0);
+    }
+    let mut level: Vec<f32> = sum.iter().map(|s| s.0 / s.1.max(1.0)).collect();
+    let low = level.iter().copied().fold(f32::MAX, f32::min);
+    low / decsig_dsp::median(&mut level).max(1e-9)
+}
+
 /// The longest run of a rule on a circle: its length and its middle.
 fn longest(n: usize, rule: impl Fn(usize) -> bool) -> (usize, usize) {
     let (mut run, mut best) = (0, (0, 0));
@@ -323,6 +353,23 @@ mod tests {
     fn far(a: usize, b: usize) -> usize {
         let d = (a + WIDTH - b) % WIDTH;
         d.min(WIDTH - d)
+    }
+
+    #[test]
+    fn the_phasing_signal_has_the_name() {
+        // Black with a white pulse of 4.8 %, and the opposite.
+        for side in [1.0, -1.0] {
+            let mut r = Rng::new(5);
+            let mut p = 0f64;
+            let x: Vec<C32> = (0..(8.0 * FS) as usize)
+                .map(|i| {
+                    let u = (i as f64 / FS / 0.5).fract();
+                    p = (p + TAU * side * if u < 0.048 { 400.0 } else { -400.0 } / FS) % TAU;
+                    cis(p) + r.gauss() * 0.1
+                })
+                .collect();
+            assert!(test(&x).is_some_and(|f| f.proved && f.detail.contains("120 lines")));
+        }
     }
 
     #[test]

@@ -125,7 +125,7 @@ before the change.
 ## Real clips
 
 The score uses the audio clips of the Signal Identification Wiki that were on
-the computer: 852, 30 s maximum of each. 243 clips are "proved":
+the computer: 852, 30 s maximum of each. 244 clips are "proved":
 
 - The names agree with the wiki names for almost all of these clips.
 - One selective call of ITU-R M.493-4 shows as DSC, which uses related symbols.
@@ -535,3 +535,11 @@ The check used one recording of 10 minutes with a full chart. The margin was 2 t
 900 from the phasing signal. A chart with no margin can get a wrong edge.
 
 The picture uses the proportions of index of cooperation 576, the usual value.
+
+The white pulse of the phasing signal fills less than 5 % of a line. The name must stay during
+that signal, or the exact edge is lost:
+
+- The level measurement uses the 2 % and 98 % limits when the 5 % limits are too near together.
+- A running mean of one second goes away before the test of the line repeats.
+- A time signal with ticks also repeats each second. It is silent around each tick, so its lowest
+  level in a line is 0.11 of the usual level. The fax clips have 0.92 or more.
