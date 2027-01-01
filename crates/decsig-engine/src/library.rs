@@ -40,7 +40,7 @@ const FILES: &[(&str, &str)] = files!(
     "ale-3g" "ale-4g" "link-11-slew" "link-11-clew" "link-22" "xsl" "stanag-5069" "panther-h" "codan-16" "jpn-fsk-8" "yakhta" "ru-fsk-7k" "chinese-64" "mhf-50" "cis-1200" "cis-3000" "cis-20" "cis-45" "cis-60" "cis-93" "cis-112" "cis-128" "cis-ofdm-121" "cis-mfsk-11" "cis-mfsk-16" "cis-mfsk-20" "cis-mfsk-21-13" "cis-mfsk-68" "crowd36" "cis-16" "cis-11" "cis-14" "cis-40-5" "cis-81-81" "cis-3x144" "cis-3xbaudot" "alis" "chn-4+4" "chn-ofdm-30" "skyofdm" "jpn-ofdm-30" "clover-ii" "clover-2000" "clover-2500" "cis-36-50" "drm"
     "pol-arq" "arq-e3" "arq-e" "arq-n" "arq-m2-242" "arq-m2-342" "arq-m4-242" "arq-m4-342" "si-fec" "fsk-async" "rum-fec" "stanag-4481" "hng-fec" "fec-a" "datawell-buoy" "dprk-fsk-600"
     "arq6-90" "arq6-98" "swed-arq" "packet-300" "packet-1200"
-    "pluto-ii" "kontayner" "foghorn" "rothr" "jorn" "sunflower" "hft-fmcw" "superdarn" "hft-comb" "hft-ull" "vdsl2" "chirpsounder" "oth-fmcw"
+    "pluto-ii" "kontayner" "foghorn" "rothr" "jorn" "sunflower" "hft-fmcw" "superdarn" "hft-comb" "hft-ull" "vdsl2" "solar-mppt" "chirpsounder" "oth-fmcw"
 );
 
 pub fn library() -> &'static [Entry] {

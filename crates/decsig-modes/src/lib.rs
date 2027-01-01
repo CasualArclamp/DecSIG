@@ -30,6 +30,7 @@ pub mod link22;
 pub mod m110a;
 pub mod mfsk;
 pub mod milfsk;
+pub mod mppt;
 pub mod ofdm;
 pub mod packet;
 pub mod packet_radio;

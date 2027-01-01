@@ -546,3 +546,33 @@ that signal, or the exact edge is lost:
 
 The live engine cuts the signal into windows, and a window can start at any time. Each line now
 goes to its place from its exact time, so the picture does not jump to the side between windows.
+
+## Solar MPPT noise
+
+A power converter switches its current at a fixed rate, and makes a band of noise at each
+multiple of that rate. The name needs two things:
+
+- Bands at equal distances, up to 24 on each side, 10 to 130 kHz apart.
+- The mains in the band: lines 100 or 120 Hz apart, or a power that changes at that rate.
+
+The test needs about 500 kHz of band or more, with bins of 600 Hz or less. A KiwiSDR channel is
+too narrow, and the full band of an RX-888 has bins that are too wide.
+
+The check used four recordings of a receiver near solar panels, and the live receiver:
+
+| Band | Switching rate | Result |
+|---|---|---|
+| 12193, 12225 kHz | 32.0 kHz | proved |
+| 12187, 12219, 12251 kHz | 16.0 kHz | proved |
+| 12232, 12500 kHz | 19.2 kHz | proved |
+| 7000 kHz | 19.2 kHz | proved |
+| 7240 kHz | 102.0 kHz | proved |
+| VDSL2, STANAG 4285 and stations in the same recordings | none | no false name |
+
+The limits:
+
+- The pattern does not show which device makes the noise. An air conditioner or a battery charger
+  can have the same pattern. Nobody switched the solar system off to check the source.
+- Rates at a multiple of 5 or 9 kHz need sharp mains lines, because stations use these steps.
+- A weak band can stay without a name, for example at 14020 and 21094 kHz.
+- The noise changes with the load, so a band can go away for some minutes.

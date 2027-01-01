@@ -9,7 +9,7 @@ static MEMORY: mimalloc::MiMalloc = mimalloc::MiMalloc;
 use decsig_dsp::chan::{model, models, pass};
 use decsig_dsp::file::{Kind, Recording, read, write_audio};
 use decsig_dsp::{C32, FS, Rng, channel, spec};
-use decsig_engine::identify::{AUDIO_CENTRES, BROADCAST, identify, identify_vdsl, identify_wide, is_wide, name};
+use decsig_engine::identify::{AUDIO_CENTRES, BROADCAST, Scope, identify, identify_mppt, identify_vdsl, identify_wide, is_wide, name};
 use decsig_engine::live::{Live, Source, radio};
 use decsig_engine::{Report, State, measure};
 use decsig_modes::codes::{self, Code};
@@ -73,7 +73,17 @@ fn run(r: &Recording, centre: Option<f64>, width: Option<f64>) -> (Report, f64) 
     }
     let part = &r.x[r.x.len().saturating_sub((r.rate * 1.5) as usize)..];
     let c = centre.unwrap_or(1500.0);
-    identify_vdsl(part, r.rate, c, width.unwrap_or(40_000.0), None).map_or(found, |v| (v, c))
+    if let Some(v) = identify_vdsl(part, r.rate, c, width.unwrap_or(40_000.0), None) {
+        return (v, c);
+    }
+    let n = (r.rate / 250.0) as usize;
+    if n < 300 {
+        return found;
+    }
+    let scope = Scope { power: spec::psd(&r.x, n), from: -r.rate / 2.0, bin: r.rate / n as f64 };
+    let c = centre.unwrap_or(found.1 + found.0.measured.centre_hz);
+    let reach = if centre.is_some() { 750.0 } else { 3000.0 };
+    identify_mppt(&r.x, r.rate, c, &scope, c, reach).map_or(found, |v| (v, c))
 }
 
 /// All modes that come through the air.

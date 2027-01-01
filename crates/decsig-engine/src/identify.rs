@@ -4,7 +4,7 @@
 use crate::library::{Entry, entry, library};
 use crate::measure::{Measured, measure};
 use decsig_dsp::{C32, FS, lowpass, mix};
-use decsig_modes::{Found, Item, Out, blind, radar, telex, vdsl};
+use decsig_modes::{Found, Item, Out, blind, mppt, radar, telex, vdsl};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -299,6 +299,25 @@ pub fn identify_vdsl(x: &[C32], rate: f64, centre: f64, width: f64, khz: Option<
         f.items.push(Item { t, out: Out::Line(vdsl::table(&tones, khz)) });
     }
     let mut measured = measure(&decsig_dsp::channel(x, rate, centre + f.offset_hz, CHANNEL));
+    (measured.centre_hz, measured.width_hz) = (f.offset_hz, e.width_hz);
+    let candidates = vec![Candidate { entry: e, score: 0.95, state: State::Proved, why: f.why.clone() }];
+    Some(Report { state: State::Proved, candidates, measured, found: Some(f) })
+}
+
+/// The power of a wide band: `from` is the frequency of its start, in the same Hz as the channel.
+pub struct Scope {
+    pub power: Vec<f32>,
+    pub from: f64,
+    pub bin: f64,
+}
+
+/// Switching noise: the same band comes again at equal distances in the full band, so the channel
+/// alone cannot show it. `x` has the channel and more, and `at` is the channel centre in `scope`.
+/// The band can be `reach` Hz from there.
+pub fn identify_mppt(x: &[C32], rate: f64, centre: f64, scope: &Scope, at: f64, reach: f64) -> Option<Report> {
+    let f = mppt::read(|d| decsig_dsp::channel(x, rate, centre + d, 4000.0), &scope.power, scope.bin, at - scope.from, reach)?;
+    let e = entry("solar-mppt")?;
+    let mut measured = measure(&decsig_dsp::channel(x, rate, centre, CHANNEL));
     (measured.centre_hz, measured.width_hz) = (f.offset_hz, e.width_hz);
     let candidates = vec![Candidate { entry: e, score: 0.95, state: State::Proved, why: f.why.clone() }];
     Some(Report { state: State::Proved, candidates, measured, found: Some(f) })

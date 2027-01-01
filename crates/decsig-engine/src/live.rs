@@ -4,7 +4,9 @@
 //! All times are seconds since the start of the source.
 
 use crate::card::{Card, Feed};
-use crate::identify::{AUDIO_CENTRES, BROADCAST, CHANNEL, Report, State, identify_in, identify_vdsl, identify_wide, is_wide, try_mode};
+use crate::identify::{
+    AUDIO_CENTRES, BROADCAST, CHANNEL, Report, Scope, State, identify_in, identify_mppt, identify_vdsl, identify_wide, is_wide, try_mode,
+};
 use crate::measure::{band, band_near, measure};
 use crate::monitor::Band;
 use decdrm_kiwi::{KiwiAddress, KiwiConfig, KiwiState, KiwiStream};
@@ -13,6 +15,7 @@ use decsig_dsp::wide::Wide;
 use decsig_dsp::{C32, channel, spec};
 use decsig_modes::{Item, Out, Point, View};
 pub use decsig_radio as radio;
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -143,6 +146,8 @@ struct Shared {
     dial: Mutex<Option<f64>>,
     /// A new band centre for the receiver, Hz.
     middle: Mutex<Option<f64>>,
+    /// The power rows of the last seconds of a radio band, and the frequency of its start.
+    scope: Mutex<(VecDeque<Vec<f32>>, f64, f64)>,
     /// New values for the controls of the receiver.
     orders: Mutex<Vec<(String, f64)>>,
     stop: AtomicBool,
@@ -168,6 +173,7 @@ impl Live {
             tune: Mutex::new((Tune { centre: 0.0, width: 8000.0, auto: true }, 0)),
             dial: Mutex::new(None),
             middle: Mutex::new(None),
+            scope: Mutex::default(),
             orders: Mutex::new(vec![]),
             stop: AtomicBool::new(false),
         });
@@ -546,6 +552,16 @@ fn run_radio(s: &Shared, o: &radio::Options, span: f64) -> Result<(), String> {
         if news || b.lost != r.lost() {
             (b.controls, b.name, b.lost) = (r.controls(), r.name(), r.lost());
         }
+        {
+            let mut g = s.scope.lock().unwrap();
+            if g.1 != b.from {
+                g.0.clear();
+            }
+            (g.1, g.2) = (b.from, b.to);
+            g.0.extend(w.rows.iter().cloned());
+            let old = g.0.len().saturating_sub((NOISE * BAND_ROWS) as usize);
+            g.0.drain(..old);
+        }
         b.rows.append(&mut w.rows);
         let n = b.rows.len();
         if n > 500 {
@@ -646,6 +662,8 @@ struct Look {
 const WIDE: f64 = 1.5;
 /// A proved wide signal keeps its name during a fade of this time, s.
 const FADE: f64 = 4.0;
+/// The same for switching noise: its level changes with the load.
+const FADE_NOISE: f64 = 12.0;
 
 /// The wide reader, for the end of `x`.
 fn look_wide(x: &[C32], rate: f64, centre: f64, width: f64) -> Option<Look> {
@@ -674,6 +692,38 @@ fn look_vdsl(x: &[C32], rate: f64, centre: f64, width: f64, khz: Option<f64>) ->
         f.items.iter_mut().for_each(|i| i.t += late);
     }
     Some(Look { report, centre, width })
+}
+
+/// The time for a look at switching noise, seconds.
+const NOISE: f64 = 8.0;
+
+/// The mean power of the full band of a radio, or of an I/Q source that is wide enough.
+fn scope(s: &Shared, x: &[C32], rate: f64) -> Option<Scope> {
+    let g = s.scope.lock().unwrap();
+    if let Some(first) = g.0.front() {
+        let mut power = vec![0f32; first.len()];
+        if g.0.len() < (3.0 * BAND_ROWS) as usize {
+            return None;
+        }
+        g.0.iter().for_each(|r| power.iter_mut().zip(r).for_each(|(p, v)| *p += v));
+        return Some(Scope { bin: (g.2 - g.1) / power.len() as f64, from: g.1, power });
+    }
+    drop(g);
+    let n = (rate / 250.0) as usize;
+    (n >= 300 && x.len() as f64 > 3.0 * rate).then(|| Scope { power: spec::psd(x, n), from: -rate / 2.0, bin: rate / n as f64 })
+}
+
+/// Switching noise at a place in the source. It needs a longer time than the other looks.
+fn look_mppt(s: &Shared, rate: f64, centre: f64, reach: f64, cut: f64, khz: Option<f64>) -> Option<Look> {
+    let x = {
+        let m = s.memory.lock().unwrap();
+        let from = (((cut * rate) as u64).saturating_sub(m.base) as usize).max(m.x.len().saturating_sub((NOISE * rate) as usize));
+        m.x.get(from..)?.to_vec()
+    };
+    let scope = scope(s, &x, rate)?;
+    let at = if s.near { khz? * 1000.0 + centre } else { centre };
+    let report = identify_mppt(&x, rate, centre, &scope, at, reach)?;
+    Some(Look { report, centre, width: CHANNEL })
 }
 
 impl Look {
@@ -795,8 +845,16 @@ fn analyse(s: &Shared) {
         }
         // Without a box, the tone at an upper sideband signal has the views.
         let (centre, width) = if tune.auto { (1500.0, FULL) } else { (tune.centre, tune.width) };
-        let khz = s.view.lock().unwrap().khz;
-        look_vdsl(x, rate, centre, width, khz).unwrap_or(l)
+        let (khz, cut) = {
+            let v = s.view.lock().unwrap();
+            (v.khz, v.cut)
+        };
+        if let Some(v) = look_vdsl(x, rate, centre, width, khz) {
+            return v;
+        }
+        // Interference is never more important than a signal with a proof.
+        let (centre, reach) = if tune.auto { (l.centre + l.report.measured.centre_hz, 3000.0) } else { (tune.centre, 750.0) };
+        look_mppt(s, rate, centre, reach, cut, khz).unwrap_or(l)
     };
     let mut sent = Sent::default();
     let mut lock: Option<Lock> = None;
@@ -961,9 +1019,10 @@ fn analyse(s: &Shared) {
             let (x, t0) = part(from);
             (look(&x, rate, iq, tune, wide, lock.as_ref().map(|l| l.centre)), t0)
         });
-        if width > 11_000.0 && r.state == State::Proved {
+        let noise = r.found.as_ref().is_some_and(|f| f.mode == "solar-mppt");
+        if (width > 11_000.0 || noise) && r.state == State::Proved {
             held = Some((centre, width, now));
-        } else if r.state != State::Proved && held.is_some_and(|h| now - h.2 < FADE) {
+        } else if r.state != State::Proved && held.is_some_and(|h| now - h.2 < if h.1 > 11_000.0 { FADE } else { FADE_NOISE }) {
             s.view.lock().unwrap().looked = now;
             continue;
         } else {
@@ -991,7 +1050,7 @@ fn analyse(s: &Shared) {
         lock = None;
         if let Some(f) = &mut r.found {
             // The wide reader has no test for a channel.
-            if f.proved && !matches!(f.mode, "hft-ull" | "vdsl2") {
+            if f.proved && !matches!(f.mode, "hft-ull" | "vdsl2" | "solar-mppt") {
                 let offset = f.offset_hz;
                 home.set(home.get() || is_near(centre + offset));
                 lock = Some(Lock { mode: f.mode.to_string(), centre, offset, end: if name_only { now } else { end }, since: t0 });
