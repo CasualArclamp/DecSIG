@@ -18,6 +18,7 @@ mod freq_display;
 mod history;
 mod look;
 mod looks;
+mod network;
 mod radio_panel;
 mod select;
 mod views;

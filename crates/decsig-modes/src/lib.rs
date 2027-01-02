@@ -25,6 +25,8 @@ pub mod fleet;
 pub mod fsk;
 pub mod ft8;
 pub mod hfdl;
+pub mod homeplug;
+mod homeplug_tables;
 pub mod link11;
 pub mod link22;
 pub mod m110a;

@@ -62,6 +62,7 @@ use crate::freq_display;
 use crate::history::History;
 use crate::look::PANEL;
 use crate::looks::Looks;
+use crate::network::Network;
 use crate::radio_panel::{Move, Radio};
 use decsig_modes::fax::Page;
 
@@ -291,6 +292,7 @@ pub struct App {
     dialled: bool,
     radio: Radio,
     aircraft: Aircraft,
+    network: Network,
     kiwi_open: bool,
     about: bool,
     monitor: Option<Monitor>,
@@ -369,6 +371,7 @@ impl App {
             dialled: false,
             radio: Radio::new(shot.is_none()),
             aircraft: Aircraft::default(),
+            network: Network::default(),
             kiwi_open: false,
             about: false,
             monitor: None,
@@ -424,6 +427,7 @@ impl App {
         }
         self.waterfall.clear();
         self.aircraft = Aircraft::default();
+        self.network = Network::default();
         self.looks.clear();
         self.sweeps.clear();
         (self.report, self.view, self.khz, self.rate, self.clock) = (None, None, None, 0.0, 0.0);
@@ -474,6 +478,7 @@ impl App {
         let points = std::mem::take(&mut v.points);
         let items = std::mem::take(&mut v.items);
         let fresh = std::mem::take(&mut v.fresh);
+        let parts = std::mem::take(&mut v.network);
         if self.rate == 0.0 && v.rate > 0.0 {
             // Audio has no signal below 0 Hz, and seldom above 5 kHz.
             self.span = if v.iq { (0.0, 1.0) } else { (0.5, (0.5 + 5000.0 / v.rate).min(1.0)) };
@@ -487,6 +492,7 @@ impl App {
             self.view = None;
             self.band = None;
             self.aircraft.moved();
+            self.network.moved();
             self.looks.clear();
         }
         (self.rate, self.iq, self.khz, self.centre, self.cost) = (v.rate, v.iq, v.khz, v.centre, v.cost);
@@ -527,6 +533,7 @@ impl App {
         self.clock += dt;
         let e = want - self.clock;
         self.clock += if e.abs() > 1.0 { e } else { e * 0.02 };
+        self.network.take(parts, self.clock);
         while self.wait.front().is_some_and(|p| p.t <= self.clock) {
             self.dots.extend(self.wait.pop_front());
         }
@@ -1707,19 +1714,31 @@ impl eframe::App for App {
                 (results, card) = (Rect::from_x_y_ranges(all.x_range(), y1 + gap..=y2), all.with_min_y(y2 + gap));
             }
             inside(ui, results, |ui| self.result(ui));
-            self.symbols(ui, cell(0, 1, 1));
             let proved = self.report.as_ref().filter(|r| r.state == State::Proved).and_then(|r| r.top()).map(|t| t.entry.id.clone());
             self.aircraft.mode(proved.as_deref(), self.clock);
-            let hfdl = self.aircraft.shown();
-            if hfdl {
+            self.network.mode(proved.as_deref(), self.clock);
+            let (hfdl, network) = (self.aircraft.shown(), self.network.shown());
+            if network {
+                self.network.symbols(ui, cell(0, 1, 1));
+                self.network.phases(ui, cell(0, 1, 2));
+            } else {
+                self.symbols(ui, cell(0, 1, 1));
+                self.tones(ui, cell(0, 1, 2));
+            }
+            if network {
+                let (line, map) = cell(1, 3, 1).split_top_bottom_at_fraction(0.5);
+                self.network.line(ui, line.with_max_y(line.bottom() - gap));
+                self.network.map(ui, map);
+            } else if hfdl {
                 self.aircraft.map(ui, cell(1, 3, 1), self.clock);
             } else {
                 self.acf(ui, cell(1, 2, 1));
                 self.baud(ui, cell(2, 3, 1));
             }
             inside(ui, card, |ui| self.card(ui));
-            self.tones(ui, cell(0, 1, 2));
-            if hfdl {
+            if network {
+                self.network.list(ui, cell(1, 3, 2));
+            } else if hfdl {
                 self.aircraft.list(ui, cell(1, 3, 2), self.clock);
             } else {
                 self.raster(ui, cell(1, 3, 2));

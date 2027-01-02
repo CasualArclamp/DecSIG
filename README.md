@@ -97,4 +97,5 @@ follows MIL-STD-188-141B. 4G ALE follows MIL-STD-188-141D and is checked against
 [hermes-radio-daemon](https://github.com/Rhizomatica/hermes-radio-daemon) (GPL-3.0-or-later). The DRM receiver is the core of
 [DecDRM](https://github.com/CasualArclamp/DecDRM) (GPL-2.0-or-later). The Link-11 SLEW
 sequence and the data of the Japanese modem are from the
-[i56578-swl blog](https://i56578-swl.blogspot.com/).
+[i56578-swl blog](https://i56578-swl.blogspot.com/). The HomePlug headers follow the
+HomePlug Green PHY specification and [gr-plc](https://github.com/roeebar/gr-plc) (GPL-3.0).

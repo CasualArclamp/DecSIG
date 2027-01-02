@@ -587,8 +587,8 @@ bands. DecSIG uses two properties:
   of 90 kHz or more.
 
 The first property gives a probable name, and both give the proof. A signal that is 5 dB over the
-noise does not get this name. HomePlug AV and G.hn have almost the same times, so DecSIG does not
-show the type.
+noise does not get this name. HomePlug AV and G.hn have almost the same times, so these two
+properties do not show the type.
 
 The check used 20-second recordings of an RTL-SDR V4 from 2 to 29 MHz, at 32 places:
 
@@ -599,6 +599,32 @@ The check used 20-second recordings of an RTL-SDR V4 from 2 to 29 MHz, at 32 pla
 All recordings are from one house. The source is known: TP-Link AV500 adapters, which use HomePlug
 AV. The noise became stronger in the full band at the moment that the owner used them. The 60 Hz
 plan has a check with a generated signal only.
+
+### Headers of HomePlug AV
+
+Much traffic hides the time plan. With a speed test on the line, v0.1.13 showed "Unknown". Now
+DecSIG also reads the frame headers, from the full band of a radio of 1.9 MS/s or more:
+
+- It finds the start of each frame, and learns the wires from each adapter to the antenna.
+- A header has 128 bits on 917 tones, and each code bit is on 7 or 8 of them. Thus a part of
+  2 MHz is sufficient.
+- Only headers with a correct CRC-24 count. Three in 5 seconds are the proof.
+- The signal must also be 6 dB over the calm line at the selected frequency. Thus a station in
+  the box does not get this name.
+
+The headers show the network number, the adapters, the frame type and the length. The data is
+encrypted (AES-128), and DecSIG does not read it.
+
+| Recording of 0.5 s parts, 2.4 MS/s | Frame starts | Headers read |
+|---|---|---|
+| 23.42 MHz, idle line | 233 | 194 |
+| 22.9 MHz, speed test, first part | 919 | 679 |
+| 16.5 MHz, speed test, 2.0 s | 875 | 485 |
+| 26.3 MHz, speed test, 1.0 s | 934 | 10 |
+
+The reader works badly at 26.3 MHz, and the cause is not known. All recordings are from one house.
+A KiwiSDR or a sound card has a band that is too narrow for the headers. The adapters do not use
+the amateur bands, so a part near 21.2 MHz has only 64 tones, and that is not sufficient.
 
 ## Noise on one side of a signal
 

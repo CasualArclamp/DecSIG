@@ -4,5 +4,5 @@ modulation = "OFDM, 24.414 kHz tone spacing"
 width_hz = 24414.0
 frame_ms = 40.0
 users = "Ethernet adapters that use the power lines of a house"
-description = "Not a radio signal: a computer network over the power lines near the antenna, for example HomePlug AV. It covers most of 2 to 28 MHz, with gaps at the amateur bands. Its time plan starts again each two mains cycles. G.hn adapters have almost the same times, so DecSIG does not show the type. The traffic is encrypted, and DecSIG does not read it."
+description = "Not a radio signal: a computer network over the power lines near the antenna, for example HomePlug AV. It covers most of 2 to 28 MHz, with gaps at the amateur bands. Its time plan starts again each two mains cycles. With a radio of 2 MS/s or more, DecSIG reads the frame headers of HomePlug AV. G.hn adapters have almost the same times but different headers. The traffic is encrypted, and DecSIG does not read it."
 wiki = "https://en.wikipedia.org/wiki/HomePlug"

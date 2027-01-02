@@ -10,10 +10,12 @@ use crate::identify::{
 };
 use crate::measure::{band, band_near, measure};
 use crate::monitor::Band;
+use crate::network::Network;
 use decdrm_kiwi::{KiwiAddress, KiwiConfig, KiwiState, KiwiStream};
 use decsig_dsp::file::{Kind, read};
 use decsig_dsp::wide::Wide;
 use decsig_dsp::{C32, channel, spec};
+use decsig_modes::homeplug::Slice;
 use decsig_modes::{Item, Out, Point, View};
 pub use decsig_radio as radio;
 use std::collections::VecDeque;
@@ -127,6 +129,8 @@ pub struct View1 {
     pub rows: Vec<Vec<f32>>,
     pub points: Vec<Point>,
     pub items: Vec<Item>,
+    /// The headers of a power-line network, from the full band of a radio.
+    pub network: Vec<Slice>,
     /// The output starts again: a new mode or a new channel.
     pub fresh: bool,
 }
@@ -151,6 +155,7 @@ struct Shared {
     scope: Mutex<(VecDeque<Vec<f32>>, f64, f64)>,
     /// New values for the controls of the receiver.
     orders: Mutex<Vec<(String, f64)>>,
+    network: Network,
     stop: AtomicBool,
 }
 
@@ -176,6 +181,7 @@ impl Live {
             middle: Mutex::new(None),
             scope: Mutex::default(),
             orders: Mutex::new(vec![]),
+            network: Network::default(),
             stop: AtomicBool::new(false),
         });
         let s = shared.clone();
@@ -184,7 +190,7 @@ impl Live {
                 Source::File { path, kind, again } => run_file(&s, &path, kind, again, speed),
                 Source::Kiwi { address, khz } => run_kiwi(&s, &address, khz),
                 Source::Card { name, feed, khz } => run_card(&s, &name, feed, khz),
-                Source::Radio { options, span } => run_radio(&s, &options, span),
+                Source::Radio { options, span } => std::thread::scope(|t| run_radio(&s, &options, span, t)),
             };
             let mut v = s.view.lock().unwrap();
             v.ended = true;
@@ -481,7 +487,16 @@ fn keep_in(hz: f64, centre: f64, rate: f64, half: f64) -> f64 {
     hz.clamp(centre - most, centre + most)
 }
 
-fn run_radio(s: &Shared, o: &radio::Options, span: f64) -> Result<(), String> {
+/// Ends the reader of the headers when the radio stops, also after an error.
+struct End<'a>(&'a AtomicBool);
+
+impl Drop for End<'_> {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
+fn run_radio<'a>(s: &'a Shared, o: &radio::Options, span: f64, threads: &'a std::thread::Scope<'a, '_>) -> Result<(), String> {
     // Two sources cannot use one receiver: a new source waits until the old one closed it.
     static ONE: Mutex<()> = Mutex::new(());
     let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
@@ -506,6 +521,16 @@ fn run_radio(s: &Shared, o: &radio::Options, span: f64) -> Result<(), String> {
     }
     let mut p = Painter { next: out / ROWS_PER_SECOND, hop: out / ROWS_PER_SECOND };
     let (mut x, mut y, mut mean) = (vec![], vec![], C32::ZERO);
+    let _end = End(&s.stop);
+    threads.spawn(move || {
+        let dial = || s.view.lock().unwrap().khz.unwrap_or(0.0) * 1000.0;
+        s.network.run(rate, real, &s.stop, dial, |part| {
+            let mut v = s.view.lock().unwrap();
+            v.network.push(part);
+            let old = v.network.len().saturating_sub(4);
+            v.network.drain(..old);
+        });
+    });
     while !s.stop.load(Ordering::Relaxed) {
         let dial = s.dial.lock().unwrap().take();
         if let Some(new) = dial.map(|k| limit(k * 1000.0)).filter(|f| *f != hz) {
@@ -513,6 +538,7 @@ fn run_radio(s: &Shared, o: &radio::Options, span: f64) -> Result<(), String> {
             if !real && (hz - r.centre()).abs() + half > 0.45 * rate {
                 r.tune(place(hz, rate, out, r.range()))?;
                 w.reset();
+                s.network.clear();
             }
             moved(s, hz / 1000.0);
         }
@@ -521,6 +547,7 @@ fn run_radio(s: &Shared, o: &radio::Options, span: f64) -> Result<(), String> {
             let (low, high) = r.range();
             r.tune(c.clamp(low, high.max(low)))?;
             w.reset();
+            s.network.clear();
             let new = keep_in(hz, r.centre(), rate, half);
             if new != hz {
                 hz = limit((new / 1000.0).round() * 1000.0);
@@ -543,6 +570,8 @@ fn run_radio(s: &Shared, o: &radio::Options, span: f64) -> Result<(), String> {
             mean += (m - mean) * 0.05;
             x.iter_mut().for_each(|v| *v -= mean);
         }
+        let now = s.view.lock().unwrap().now;
+        s.network.push(&x, rate, real, centre, now);
         y.clear();
         w.push(&x, &mut y);
         if !y.is_empty() {
@@ -901,6 +930,13 @@ fn analyse(s: &Shared) {
             return v;
         }
         // Interference is never more important than a signal with a proof.
+        if let Some(k) = khz.filter(|_| s.near) {
+            let (c, now) = (if tune.auto { l.centre + l.report.measured.centre_hz } else { tune.centre }, s.view.lock().unwrap().now);
+            let x = || x[x.len().saturating_sub((rate * WIDE) as usize)..].to_vec();
+            if let Some(report) = s.network.report(now, k * 1000.0 + c, x, rate, c) {
+                return Look { report, centre: c, width: CHANNEL };
+            }
+        }
         let (centre, reach) = if tune.auto { (l.centre + l.report.measured.centre_hz, 3000.0) } else { (tune.centre, 750.0) };
         if let Some(v) = look_mppt(s, rate, centre, reach, cut, khz) {
             return v;
