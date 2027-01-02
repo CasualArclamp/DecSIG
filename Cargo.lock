@@ -751,7 +751,7 @@ dependencies = [
 
 [[package]]
 name = "decsig-cli"
-version = "0.1.14"
+version = "0.1.15"
 dependencies = [
  "decsig-dsp",
  "decsig-engine",
@@ -762,7 +762,7 @@ dependencies = [
 
 [[package]]
 name = "decsig-dsp"
-version = "0.1.14"
+version = "0.1.15"
 dependencies = [
  "num-complex",
  "rustfft",
@@ -771,7 +771,7 @@ dependencies = [
 
 [[package]]
 name = "decsig-engine"
-version = "0.1.14"
+version = "0.1.15"
 dependencies = [
  "cpal",
  "decdrm-kiwi",
@@ -784,7 +784,7 @@ dependencies = [
 
 [[package]]
 name = "decsig-gui"
-version = "0.1.14"
+version = "0.1.15"
 dependencies = [
  "decsig-dsp",
  "decsig-engine",
@@ -797,7 +797,7 @@ dependencies = [
 
 [[package]]
 name = "decsig-modes"
-version = "0.1.14"
+version = "0.1.15"
 dependencies = [
  "decdrm-core",
  "decsig-dsp",
@@ -808,7 +808,7 @@ dependencies = [
 
 [[package]]
 name = "decsig-radio"
-version = "0.1.14"
+version = "0.1.15"
 dependencies = [
  "decdab-core",
  "decdab-io",
