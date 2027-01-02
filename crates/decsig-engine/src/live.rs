@@ -920,7 +920,7 @@ fn analyse(s: &Shared) {
     let mut begin = 0.0f64;
     let mut wide = false;
     let mut age = 0;
-    // Looks with no name and no output.
+    // Looks with no name and no output, or with the proved name of a noise.
     let mut nothing = 0;
     // The band of a proved wide signal, and the time of its last proof. An echo can cut
     // the spectrum, and then one part of it is the strongest band.
@@ -1089,7 +1089,8 @@ fn analyse(s: &Shared) {
             held = None;
         }
         age += 1;
-        nothing = if r.found.is_none() && r.state == State::Unknown && !name_only { nothing + 1 } else { 0 };
+        let idle = r.found.is_none() && r.state == State::Unknown || noise && r.state == State::Proved;
+        nothing = if idle && !name_only { nothing + 1 } else { 0 };
         // DRM keeps the wide channel. Each other wide signal gets one look with it.
         let drm = r.found.as_ref().is_some_and(|f| f.mode == "drm");
         wide = tune.auto && (drm || !wide && is_wide(&r));

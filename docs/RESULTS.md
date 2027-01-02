@@ -596,7 +596,9 @@ The check used 20-second recordings of an RTL-SDR V4 from 2 to 29 MHz, at 32 pla
 - The quiet places, for example 21250, 18050 and 28500 kHz, got no name.
 - STANAG 4285, DRM and VDSL2 in the same recordings kept their names.
 
-All recordings are from one house. The 60 Hz plan has a check with a generated signal only.
+All recordings are from one house. The source is known: TP-Link AV500 adapters, which use HomePlug
+AV. The noise became stronger in the full band at the moment that the owner used them. The 60 Hz
+plan has a check with a generated signal only.
 
 ## Noise on one side of a signal
 
