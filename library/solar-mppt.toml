@@ -3,5 +3,5 @@ group = "Interference"
 modulation = "Switching noise with mains lines"
 width_hz = 1300.0
 users = "Solar inverters, MPPT converters and optimisers"
-description = "Not a radio signal: the switching noise of a power converter near the antenna. Bands at equal distances across the HF range have lines of the 50 or 60 Hz mains. The distance is the switching rate. Other converters, for example in an air conditioner or a battery charger, can have the same pattern."
+description = "Not a radio signal: the switching noise of a power converter near the antenna. Bands at equal distances across the HF range have lines of the 50 or 60 Hz mains. Without these lines, the name is only probable. The distance is the switching rate. Other converters, for example in an air conditioner or a battery charger, can have the same pattern."
 wiki = "https://www.sigidwiki.com/wiki/Switching_Electronic_Interference"

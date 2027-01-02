@@ -938,11 +938,11 @@ fn analyse(s: &Shared) {
             }
         }
         let (centre, reach) = if tune.auto { (l.centre + l.report.measured.centre_hz, 3000.0) } else { (tune.centre, 750.0) };
-        if let Some(v) = look_mppt(s, rate, centre, reach, cut, khz) {
-            return v;
-        }
-        look_plc(s, rate, centre, if tune.auto { 4000.0 } else { 0.0 }, cut)
-            .filter(|v| v.report.state == State::Proved || l.report.state == State::Unknown)
+        // Without a proof, a noise is not more important than a probable signal.
+        let better = |v: &Look| v.report.state == State::Proved || l.report.state == State::Unknown;
+        look_mppt(s, rate, centre, reach, cut, khz)
+            .filter(better)
+            .or_else(|| look_plc(s, rate, centre, if tune.auto { 4000.0 } else { 0.0 }, cut).filter(better))
             .unwrap_or(l)
     };
     let mut sent = Sent::default();

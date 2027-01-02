@@ -21,6 +21,9 @@ const HIGH: f64 = 130e3;
 const SIDE: i64 = 24;
 /// The widest bin that still shows one band, Hz.
 const COARSE: f64 = 600.0;
+/// The least part of the strong lines at multiples of the mains. Real recordings have 0.57 to 1.0
+/// with the mains, and 0.03 to 0.16 with beats only.
+const OWN: f32 = 0.35;
 
 /// Bands at equal distances round one of them.
 #[derive(Clone, Copy, Debug)]
@@ -50,6 +53,10 @@ pub struct Mains {
     /// `other` is the same for the other mains frequency.
     pub beat: f32,
     pub other: f32,
+    /// The part of the strong lines in the power that is at multiples of the mains frequency.
+    pub own: f32,
+    /// The number of strong lines.
+    pub lines: usize,
 }
 
 /// Look for bands at equal distances from `at` (Hz from the start of `power`). `bin` is in Hz.
@@ -129,6 +136,16 @@ pub fn mains(x: &[C32]) -> Option<Mains> {
         };
         (1..=4).map(|k| top(k).powi(2)).sum::<f32>().sqrt()
     };
+    // Several converters with almost the same clock make beats at many rates, and one of them can
+    // be near the mains by accident. Then most of the strong lines are at other rates.
+    let strong: Vec<(f64, f32)> = ((15.0 / bin) as usize..lines.len().min((620.0 / bin) as usize))
+        .filter(|i| lines[*i] > 6.0 && lines[*i] >= lines[i - 1] && lines[*i] > lines[i + 1])
+        .map(|i| (i as f64 * bin, lines[i]))
+        .collect();
+    let own = |hz: f64| {
+        let on = strong.iter().filter(|(f, _)| (f - (f / hz).round() * hz).abs() < 2.5 * bin).map(|l| l.1).sum::<f32>();
+        on / strong.iter().map(|l| l.1).sum::<f32>().max(1e-9)
+    };
     [50.0, 60.0]
         .map(|hz| {
             let t = FS / (2.0 * hz);
@@ -137,7 +154,15 @@ pub fn mains(x: &[C32]) -> Option<Mains> {
                 let c = (k as f64 * t).round() as usize;
                 a.get(c - 3..c + 4).map_or(0.0, |v| v.iter().copied().fold(0.0, f32::max))
             };
-            Mains { hz, strength: (1..=20).map(top).sum::<f32>() / 20.0, rest, beat: beat(hz), other: beat(110.0 - hz) }
+            Mains {
+                hz,
+                strength: (1..=20).map(top).sum::<f32>() / 20.0,
+                rest,
+                beat: beat(hz),
+                other: beat(110.0 - hz),
+                own: own(hz),
+                lines: strong.len(),
+            }
         })
         .into_iter()
         .max_by(|p, q| p.beat.total_cmp(&q.beat))
@@ -163,13 +188,29 @@ pub fn read(channel: impl FnOnce(f64) -> Vec<C32>, power: &[f32], bin: f64, at: 
     // Stations are at multiples of 5 or 9 kHz, and a transmitter can have a hum.
     let raster = [5000.0, 9000.0].iter().any(|r| (l.step / r - (l.step / r).round()).abs() * r < 40.0);
     let beats = l.sigma > 12.0 && l.share >= 0.6 && !raster && m.beat > 9.0 && m.beat > 2.5 * m.other;
-    (bands && (sharp || beats)).then(|| Found {
+    let proved = bands && m.own > OWN && (sharp || beats);
+    // Very clear bands with no mains are from a switch too, but there is no second proof.
+    let clear = bands && !raster && l.sigma > 20.0 && l.share >= 0.9;
+    if !proved && !clear {
+        return None;
+    }
+    let (step, sigma) = (l.step / 1e3, l.sigma);
+    let (why, mains) = if proved {
+        (
+            format!("Bands each {step:.1} kHz ({sigma:.0} sigma), and they change with the {:.0} Hz mains", m.hz),
+            format!("{:.0} Hz mains", m.hz),
+        )
+    } else {
+        let beats = if m.lines >= 8 { ". Beats at many rates fit several devices with almost the same clock" } else { "" };
+        (format!("Bands each {step:.1} kHz ({sigma:.0} sigma), but they do not change with the mains{beats}"), "no mains lines".into())
+    };
+    Some(Found {
         mode: "solar-mppt",
-        proved: true,
+        proved,
         quality: (l.sigma / 16.0).clamp(0.0, 1.0),
-        why: format!("Bands each {:.1} kHz ({:.0} sigma), and they change with the {:.0} Hz mains", l.step / 1e3, l.sigma, m.hz),
+        why,
         offset_hz: l.offset,
-        detail: format!("{:.1} kHz switching, {:.0} Hz mains, {:.0} of {} bands", l.step / 1e3, m.hz, l.share * l.bands as f32, l.bands),
+        detail: format!("{step:.1} kHz switching, {mains}, {:.0} of {} bands", l.share * l.bands as f32, l.bands),
         view: View::Constellation,
         ..Default::default()
     })
@@ -220,6 +261,22 @@ mod tests {
         }
     }
 
+    /// Six devices with a clock error of some Hz in this band. Their beats include 60.0 and 120.1 Hz.
+    #[test]
+    fn beats_of_equal_clocks_are_not_the_mains() {
+        let mut r = Rng::new(7);
+        let hz = [0.0, 22.8, 60.0, 107.4, 120.1, 182.0];
+        let x: Vec<C32> = (0..(8.0 * FS) as usize)
+            .map(|i| hz.iter().map(|f| decsig_dsp::cis((TAU * f * i as f64 / FS) % TAU)).sum::<C32>() + r.gauss() * 0.5)
+            .collect();
+        let p = band(&mut r, 700_000.0 % 18_750.0, 18_750.0);
+        let m = mains(&x).unwrap();
+        assert!(m.own < OWN && m.lines >= 8, "{m:?}");
+        if let Some(f) = read(|_| x.clone(), &p, BIN, 700_000.0, 750.0) {
+            assert!(!f.proved && !f.detail.contains("Hz mains"), "{}", f.detail);
+        }
+    }
+
     #[test]
     fn one_proof_is_not_sufficient() {
         let mut r = Rng::new(4);
@@ -229,7 +286,7 @@ mod tests {
         assert!(read(|_| noise.clone(), &stations, BIN, 700_000.0, 750.0).is_none());
         // A different converter, or a comb of a different kind.
         let bands = band(&mut r, 700_000.0 % 32_000.0, 32_000.0);
-        assert!(read(|_| noise.clone(), &bands, BIN, 700_000.0, 750.0).is_none());
+        assert!(read(|_| noise.clone(), &bands, BIN, 700_000.0, 750.0).is_none_or(|f| !f.proved && f.detail.contains("no mains")));
         // Mains lines with no other bands: a hum on one signal.
         let empty: Vec<f32> = (0..BINS).map(|_| 1.0 + 0.1 * r.gauss().re).collect();
         assert!(read(|_| lines(&mut r, 50.0), &empty, BIN, 700_000.0, 750.0).is_none());
@@ -247,7 +304,7 @@ mod tests {
         // The band is 1.2 kHz from the place of the search.
         let f = read(|_| moving.clone(), &p, BIN, 701_200.0, 3000.0).unwrap();
         assert!((f.offset_hz + 1200.0).abs() < 600.0, "{}", f.offset_hz);
-        assert!(read(|_| still.clone(), &p, BIN, 701_200.0, 3000.0).is_none());
+        assert!(read(|_| still.clone(), &p, BIN, 701_200.0, 3000.0).is_none_or(|f| !f.proved));
         // Stations with a hum, each 10 kHz.
         let stations = band(&mut r, 0.0, 10_000.0);
         assert!(read(|_| moving.clone(), &stations, BIN, 700_000.0, 750.0).is_none());

@@ -83,7 +83,8 @@ fn run(r: &Recording, centre: Option<f64>, width: Option<f64>) -> (Report, f64) 
     if n >= 300 {
         let scope = Scope { power: spec::psd(&r.x, n), from: -r.rate / 2.0, bin: r.rate / n as f64 };
         let reach = if centre.is_some() { 750.0 } else { 3000.0 };
-        if let Some(v) = identify_mppt(&r.x, r.rate, c, &scope, c, reach) {
+        let better = |v: &Report| v.state == State::Proved || found.0.state == State::Unknown;
+        if let Some(v) = identify_mppt(&r.x, r.rate, c, &scope, c, reach).filter(better) {
             return (v, c);
         }
     }

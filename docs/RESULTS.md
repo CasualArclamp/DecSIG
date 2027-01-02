@@ -648,7 +648,10 @@ A power converter switches its current at a fixed rate, and makes a band of nois
 multiple of that rate. The name needs two things:
 
 - Bands at equal distances, up to 24 on each side, 10 to 130 kHz apart.
-- The mains in the band: lines 100 or 120 Hz apart, or a power that changes at that rate.
+- The mains in the band: lines 100 or 120 Hz apart, or a power that changes at that rate. Of the
+  strong lines in the power, 35 % or more must be at multiples of 50 or 60 Hz.
+
+Very clear bands with no mains lines are only "probable".
 
 The test needs about 500 kHz of band or more, with bins of 600 Hz or less. A KiwiSDR channel is
 too narrow, and the full band of an RX-888 has bins that are too wide.
@@ -662,7 +665,14 @@ The check used four recordings of a receiver near solar panels, and the live rec
 | 12232, 12500 kHz | 19.2 kHz | proved |
 | 7000 kHz | 19.2 kHz | proved |
 | 7240 kHz | 102.0 kHz | proved |
+| 20908 to 21152 kHz | 18.75 kHz | probable, no mains lines |
 | VDSL2, STANAG 4285 and stations in the same recordings | none | no false name |
+
+The noise with 18.75 kHz steps had a wrong mains frequency until v0.1.14: 60 Hz on a 50 Hz mains.
+Its power has about 30 strong lines from 15 to 300 Hz. Most of them move in step with the band
+number, so they are beats between clocks that differ by some millionths. One beat came near
+120 Hz by accident. Only 3 to 16 % of the lines are at multiples of the mains, and 57 to 100 % in
+the other noise of the table.
 
 The limits:
 

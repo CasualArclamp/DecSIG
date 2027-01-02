@@ -327,8 +327,9 @@ pub fn identify_mppt(x: &[C32], rate: f64, centre: f64, scope: &Scope, at: f64, 
     let e = entry("solar-mppt")?;
     let mut measured = measure(&decsig_dsp::channel(x, rate, centre, CHANNEL));
     (measured.centre_hz, measured.width_hz) = (f.offset_hz, e.width_hz);
-    let candidates = vec![Candidate { entry: e, score: 0.95, state: State::Proved, why: f.why.clone() }];
-    Some(Report { state: State::Proved, candidates, measured, found: Some(f) })
+    let (score, state) = if f.proved { (0.95, State::Proved) } else { (0.6, State::Probable) };
+    let candidates = vec![Candidate { entry: e, score, state, why: f.why.clone() }];
+    Some(Report { state, candidates, measured, found: Some(f) })
 }
 
 /// The noise of a network over the power lines. It fills the full source, and it must be at the
