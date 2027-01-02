@@ -36,6 +36,7 @@ pub mod packet;
 pub mod packet_radio;
 pub mod panther;
 pub mod parallel;
+pub mod plc;
 pub mod probe;
 pub mod psk31;
 pub mod radar;

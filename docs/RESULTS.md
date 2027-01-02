@@ -575,6 +575,45 @@ The check used 80 seconds of an over-the-horizon radar at 23599 kHz from an RTL-
 No real aircraft is confirmed. The sweep rate limits the Doppler shift: 40 sweeps a second show
 -20 to +20 Hz, and a faster echo shows at a wrong shift.
 
+## Power-line network noise
+
+Ethernet adapters for power lines fill most of 2 to 28 MHz with OFDM, with gaps at the amateur
+bands. DecSIG uses two properties:
+
+- The time plan starts again each two mains cycles, 40 ms at 50 Hz. The power must repeat at 1, 2,
+  3 and 5 plans, in all parts of the source at the same time. Noise from the mains alone repeats
+  at 10 or 20 ms also, and does not pass.
+- The symbols repeat after 40.96 us, because the tones are 24.414 kHz apart. This needs a source
+  of 90 kHz or more.
+
+The first property gives a probable name, and both give the proof. A signal that is 5 dB over the
+noise does not get this name. HomePlug AV and G.hn have almost the same times, so DecSIG does not
+show the type.
+
+The check used 20-second recordings of an RTL-SDR V4 from 2 to 29 MHz, at 32 places:
+
+- The repetition was 0.68 to 0.96 in the noise, and the highest other repetition was below 0.51.
+- The quiet places, for example 21250, 18050 and 28500 kHz, got no name.
+- STANAG 4285, DRM and VDSL2 in the same recordings kept their names.
+
+All recordings are from one house. The 60 Hz plan has a check with a generated signal only.
+
+## Noise on one side of a signal
+
+Noise below a strong STANAG 4285 signal made the measured band 4.3 kHz wide, and moved its centre
+by 700 Hz. The test of the mode then failed. The signal stayed unknown, or its 106.67 ms frame
+got the name "Radar, FMCW" with 9.38 sweeps a second. Two changes correct this:
+
+- The tests also use the centre of the strong part of the band.
+- A weak sweep gets no radar name when one symbol rate stands out of the multiples of the sweep
+  rate.
+
+Two such signals at 16404 and 18600 kHz, in ten parts of 6 seconds, had three proved names before.
+Now nine parts are proved, and one is unknown.
+
+In the 852 wiki clips, MIL-STD-188-110, CIS 3xBaudot, XSL and Link-11 SLEW clips got their correct
+names. FreeDV and JT9H clips lost a false radar name. No other name changed.
+
 ## Solar MPPT noise
 
 A power converter switches its current at a fixed rate, and makes a band of noise at each

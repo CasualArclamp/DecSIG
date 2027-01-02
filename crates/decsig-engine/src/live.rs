@@ -5,8 +5,8 @@
 
 use crate::card::{Card, Feed};
 use crate::identify::{
-    AUDIO_CENTRES, BROADCAST, CHANNEL, Candidate, Report, Scope, State, identify_in, identify_mppt, identify_vdsl, identify_wide, is_wide,
-    try_mode,
+    AUDIO_CENTRES, BROADCAST, CHANNEL, Candidate, Report, Scope, State, identify_in, identify_mppt, identify_plc, identify_vdsl,
+    identify_wide, is_wide, try_mode,
 };
 use crate::measure::{band, band_near, measure};
 use crate::monitor::Band;
@@ -720,13 +720,22 @@ fn scope(s: &Shared, x: &[C32], rate: f64) -> Option<Scope> {
     (n >= 300 && x.len() as f64 > 3.0 * rate).then(|| Scope { power: spec::psd(x, n), from: -rate / 2.0, bin: rate / n as f64 })
 }
 
+/// The last samples for a look at noise, after the last change of the frequency.
+fn recent(s: &Shared, rate: f64, cut: f64) -> Option<Vec<C32>> {
+    let m = s.memory.lock().unwrap();
+    let from = (((cut * rate) as u64).saturating_sub(m.base) as usize).max(m.x.len().saturating_sub((NOISE * rate) as usize));
+    Some(m.x.get(from..)?.to_vec())
+}
+
+/// Power-line noise in the full source.
+fn look_plc(s: &Shared, rate: f64, centre: f64, reach: f64, cut: f64) -> Option<Look> {
+    let report = identify_plc(&recent(s, rate, cut)?, rate, centre, reach)?;
+    Some(Look { report, centre, width: CHANNEL })
+}
+
 /// Switching noise at a place in the source. It needs a longer time than the other looks.
 fn look_mppt(s: &Shared, rate: f64, centre: f64, reach: f64, cut: f64, khz: Option<f64>) -> Option<Look> {
-    let x = {
-        let m = s.memory.lock().unwrap();
-        let from = (((cut * rate) as u64).saturating_sub(m.base) as usize).max(m.x.len().saturating_sub((NOISE * rate) as usize));
-        m.x.get(from..)?.to_vec()
-    };
+    let x = recent(s, rate, cut)?;
     let scope = scope(s, &x, rate)?;
     let at = if s.near { khz? * 1000.0 + centre } else { centre };
     let report = identify_mppt(&x, rate, centre, &scope, at, reach)?;
@@ -893,7 +902,12 @@ fn analyse(s: &Shared) {
         }
         // Interference is never more important than a signal with a proof.
         let (centre, reach) = if tune.auto { (l.centre + l.report.measured.centre_hz, 3000.0) } else { (tune.centre, 750.0) };
-        look_mppt(s, rate, centre, reach, cut, khz).unwrap_or(l)
+        if let Some(v) = look_mppt(s, rate, centre, reach, cut, khz) {
+            return v;
+        }
+        look_plc(s, rate, centre, if tune.auto { 4000.0 } else { 0.0 }, cut)
+            .filter(|v| v.report.state == State::Proved || l.report.state == State::Unknown)
+            .unwrap_or(l)
     };
     let mut sent = Sent::default();
     let mut radar = decsig_modes::radar::Tracker::default();
@@ -1065,7 +1079,7 @@ fn analyse(s: &Shared) {
             let (x, t0) = part(from);
             (look(&x, rate, iq, tune, wide, lock.as_ref().map(|l| l.centre)), t0)
         });
-        let noise = r.found.as_ref().is_some_and(|f| f.mode == "solar-mppt");
+        let noise = r.found.as_ref().is_some_and(|f| matches!(f.mode, "solar-mppt" | "power-line"));
         if (width > 11_000.0 || noise) && r.state == State::Proved {
             held = Some((centre, width, now));
         } else if r.state != State::Proved && held.is_some_and(|h| now - h.2 < if h.1 > 11_000.0 { FADE } else { FADE_NOISE }) {
@@ -1135,7 +1149,7 @@ fn analyse(s: &Shared) {
         lock = None;
         if let Some(f) = &mut r.found {
             // The wide reader has no test for a channel.
-            if f.proved && !matches!(f.mode, "hft-ull" | "vdsl2" | "solar-mppt") {
+            if f.proved && !matches!(f.mode, "hft-ull" | "vdsl2" | "solar-mppt" | "power-line") {
                 let offset = f.offset_hz;
                 let half = f.map.as_ref().and_then(|m| m.beat).map_or(0.0, |b| b.sweep.khz() * 500.0);
                 let near = centre + offset + half > NEAR.0 && centre + offset - half < NEAR.1;

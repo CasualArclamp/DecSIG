@@ -4,7 +4,7 @@
 use crate::library::{Entry, entry, library};
 use crate::measure::{Measured, measure};
 use decsig_dsp::{C32, FS, lowpass, mix};
-use decsig_modes::{Found, Item, Out, blind, mppt, radar, telex, vdsl};
+use decsig_modes::{Found, Item, Out, blind, mppt, plc, radar, telex, vdsl};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -129,6 +129,11 @@ pub fn identify_in(x: &[C32], hints: &[f64], room: Option<f64>) -> Report {
             centres.push(*h);
         }
     }
+    for c in measured.cores() {
+        if inside(c) && centres.iter().all(|o| (o - c).abs() > 150.0) {
+            centres.push(c);
+        }
+    }
     // For a quick check of some modes on many files: DECSIG_MODES=xsl,yakhta
     let only = std::env::var("DECSIG_MODES").ok();
     let wanted = |id: &str| only.as_ref().is_none_or(|o| o.split(',').any(|v| v == id));
@@ -196,6 +201,7 @@ pub fn identify_in(x: &[C32], hints: &[f64], room: Option<f64>) -> Report {
     // One reader serves all radars.
     if tests.iter().all(|t| t.1.as_ref().is_none_or(|f| !f.proved))
         && let Some(f) = radar::read(x)
+        && f.map.as_ref().and_then(|m| m.beat).is_none_or(|b| b.gain > 20.0 || b.mirror > 3.5 || !measured.is_data_frame(b.sweep.rate))
     {
         tests.push((f.mode, Some(f)));
     }
@@ -210,6 +216,8 @@ pub fn identify_in(x: &[C32], hints: &[f64], room: Option<f64>) -> Report {
     let testable = |id: &str| tests.iter().any(|t| t.0 == id) || telex::IDS.contains(&id) || radar::IDS.contains(&id);
     let mut candidates: Vec<(Candidate, Option<Found>)> = library()
         .iter()
+        // Interference has its own readers: one channel cannot show it.
+        .filter(|e| e.group != "Interference")
         .map(|e| {
             let (score, probable, why) = compare(e, &measured);
             let found = tests.iter().find(|t| t.0 == e.id).and_then(|t| t.1.clone());
@@ -323,6 +331,19 @@ pub fn identify_mppt(x: &[C32], rate: f64, centre: f64, scope: &Scope, at: f64, 
     Some(Report { state: State::Proved, candidates, measured, found: Some(f) })
 }
 
+/// The noise of a network over the power lines. It fills the full source, and it must be at the
+/// box itself. `reach` is how far the box can move to a place with no other signal, Hz.
+pub fn identify_plc(x: &[C32], rate: f64, centre: f64, reach: f64) -> Option<Report> {
+    let places: Vec<f64> = [0.0, 1.0, -1.0].iter().map(|k| centre + k * reach).take(if reach > 0.0 { 3 } else { 1 }).collect();
+    let f = plc::read(x, rate, &places)?;
+    let e = entry("power-line")?;
+    let mut measured = measure(&decsig_dsp::channel(x, rate, centre, CHANNEL));
+    (measured.centre_hz, measured.width_hz) = (f.offset_hz, e.width_hz);
+    let (score, state) = if f.proved { (0.95, State::Proved) } else { (0.4 + 0.4 * f.quality, State::Probable) };
+    let candidates = vec![Candidate { entry: e, score, state, why: f.why.clone() }];
+    Some(Report { state, candidates, measured, found: Some(f) })
+}
+
 /// The usual width of a channel, and the width for a broadcast signal, Hz.
 pub const CHANNEL: f64 = 8000.0;
 pub const BROADCAST: f64 = 10_800.0;
@@ -353,5 +374,27 @@ mod tests {
         assert_eq!(top(identify_in(&y, &[0.0], Some(3000.0))), Some("cis-12"));
         // A box of 300 Hz in the same signal cannot have a signal of 2.6 kHz.
         assert_ne!(top(identify_in(&y, &[0.0], Some(300.0))), Some("cis-12"));
+    }
+
+    /// Noise on one side moved the centre of a strong signal by 700 Hz. Its test then failed, and
+    /// the 106.67 ms frame got the name of a radar with 9.375 sweeps a second.
+    #[test]
+    fn noise_on_one_side_does_not_hide_a_signal() {
+        for seed in 1..4 {
+            let mut r = Rng::new(seed);
+            let x = (decsig_modes::mode("stanag-4285").unwrap().generate)(&mut r, 6.0);
+            let side: Vec<C32> = (0..x.len()).map(|_| r.gauss() * 0.15).collect();
+            let side = mix(&lowpass(&side, 700.0, 200.0), -1500.0, FS);
+            let y: Vec<C32> = mix(&x, 600.0, FS).iter().zip(&side).map(|(a, b)| a + b + r.gauss() * 0.02).collect();
+            let m = measure(&y);
+            assert!(m.width_hz > 3800.0 && m.centre_hz < 200.0, "{} {}", m.width_hz, m.centre_hz);
+            let r = identify(&y, &[]);
+            assert_eq!(r.found.map(|f| (f.mode, f.proved)), Some(("stanag-4285", true)));
+            assert!(m.is_data_frame(9.375));
+        }
+        // A sweep of 40 times a second has all multiples of 40 Hz, and 2400 Hz is one of them.
+        let x = (decsig_modes::mode("jorn").unwrap().generate)(&mut Rng::new(5), 6.0);
+        let y = chan::pass(&x, &chan::model("awgn").unwrap(), 15.0, 0.0, 6);
+        assert!([40.0, 25.0, 50.0].iter().all(|r| !measure(&y).is_data_frame(*r)));
     }
 }

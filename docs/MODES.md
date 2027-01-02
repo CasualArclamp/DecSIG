@@ -120,3 +120,4 @@ The group and the link of each mode come from its file in [library](../library).
 
 93. [VDSL2 broadband leakage](https://en.wikipedia.org/wiki/VDSL): Not a radio signal, but a broadband modem on a telephone line near the antenna. DecSIG shows the tones, not the traffic. It needs an I/Q source of 48 kHz or more.
 94. [Solar MPPT noise](https://www.sigidwiki.com/wiki/Switching_Electronic_Interference): Not a radio signal, but the switching noise of a power converter near the antenna. DecSIG shows the switching rate and the mains frequency. It needs a radio or an I/Q file with a wide band.
+95. [Power-line network noise](https://en.wikipedia.org/wiki/HomePlug): Not a radio signal, but a computer network over the power lines near the antenna, for example HomePlug AV. DecSIG shows its time plan and the mains frequency, not the traffic. It needs an I/Q source of 48 kHz or more, and 96 kHz or more for the proof.

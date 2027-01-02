@@ -120,6 +120,45 @@ pub fn measure(x: &[C32]) -> Measured {
 }
 
 impl Measured {
+    /// The middle of the strong part of the band, Hz. Noise on one side of a strong signal makes
+    /// the band too wide, and its centre is then not the centre of the signal.
+    pub fn cores(&self) -> Vec<f64> {
+        let n = self.psd.len();
+        if n == 0 || self.width_hz < 1000.0 {
+            return vec![];
+        }
+        let hz = FS / n as f64;
+        let bin = |f: f64| ((f / hz + (n / 2) as f64).max(0.0) as usize).min(n - 1);
+        let (a, b) = (bin(self.centre_hz - self.width_hz / 2.0), bin(self.centre_hz + self.width_hz / 2.0));
+        let r = (60.0 / hz) as usize;
+        let level = |i: usize| {
+            let v = &self.psd[i.saturating_sub(r)..(i + r + 1).min(n)];
+            v.iter().sum::<f32>() / v.len() as f32
+        };
+        let v: Vec<f32> = (a..=b).map(level).collect();
+        let top = v.iter().copied().fold(0.0, f32::max);
+        [0.1, 0.4]
+            .iter()
+            .filter_map(|part| {
+                let on = |x: &f32| *x > top * part;
+                let (c, d) = (v.iter().position(on)?, v.iter().rposition(on)?);
+                Some(((2 * a + c + d) as f64 / 2.0 - (n / 2) as f64) * hz)
+            })
+            .collect()
+    }
+
+    /// A modem that repeats its frame at `rate`: one symbol rate stands out of the multiples of
+    /// `rate`. A sweep has all multiples, or each third or sixth one when a radar sends
+    /// three beams.
+    pub fn is_data_frame(&self, rate: f64) -> bool {
+        [2400.0, 1800.0, 1200.0].iter().any(|b| {
+            let k = (b / rate).round();
+            let near = (-12..=12).filter(|d| *d != 0).map(|d| self.line_at((k + f64::from(d)) * rate)).fold(0.0, f32::max);
+            let line = self.line_at(*b);
+            (k * rate / b - 1.0).abs() < 3e-4 && line > 7.0 && line > 1.4 * near
+        })
+    }
+
     /// The strength of a baud line over the level round it; more than about 6 is a line.
     pub fn line_at(&self, baud: f64) -> f32 {
         let c = baud / self.line_hz.max(1e-9);
