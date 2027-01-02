@@ -5,7 +5,8 @@
 
 use crate::card::{Card, Feed};
 use crate::identify::{
-    AUDIO_CENTRES, BROADCAST, CHANNEL, Report, Scope, State, identify_in, identify_mppt, identify_vdsl, identify_wide, is_wide, try_mode,
+    AUDIO_CENTRES, BROADCAST, CHANNEL, Candidate, Report, Scope, State, identify_in, identify_mppt, identify_vdsl, identify_wide, is_wide,
+    try_mode,
 };
 use crate::measure::{band, band_near, measure};
 use crate::monitor::Band;
@@ -259,6 +260,10 @@ pub fn found_band(r: &Report, centre: f64) -> Band {
     let named = r.top().filter(|t| t.state != State::Unknown).and_then(|t| Some((r.found.as_ref()?, t)));
     let Some((f, t)) = named else { return measured };
     let (c, w) = (centre + f.offset_hz, t.entry.width_hz);
+    // Fading hides a part of a sweep, so its rate and slope give the width.
+    if let Some(b) = f.map.as_ref().and_then(|m| m.beat).filter(|_| f.mode != "kontayner") {
+        return Band { centre: c, width: (b.sweep.khz() * 1000.0).min(w.max(10_000.0)) };
+    }
     let agree = (0.6 * w..1.35 * w).contains(&measured.width) && (measured.centre - c).abs() < 0.25 * w;
     if agree { measured } else { Band { centre: c, width: w } }
 }
@@ -626,6 +631,8 @@ struct Lock {
     end: f64,
     /// The start of the part that proved it.
     since: f64,
+    /// A part of it is at the dial.
+    near: bool,
 }
 
 /// Seconds without output that are usual for a mode. Its signal is not at its end.
@@ -813,6 +820,38 @@ fn look(x: &[C32], rate: f64, iq: bool, tune: Tune, wide: bool, keep: Option<f64
     Look { report: identify_in(&y, &hints, room), centre, width }
 }
 
+/// The middle of a sweep `width` Hz wide that has a part at `centre`.
+fn sweep_middle(x: &[C32], rate: f64, centre: f64, width: f64) -> Option<f64> {
+    const BIN: f64 = 100.0;
+    let n = (rate / BIN) as usize;
+    let w = (width / BIN).round() as usize;
+    if w < 10 || w * 5 > n * 4 || x.len() < 4 * n {
+        return None;
+    }
+    let p = spec::psd(x, n);
+    let mut sorted = p.clone();
+    let floor = *sorted.select_nth_unstable_by(n / 5, |a, b| a.total_cmp(b)).1;
+    // 1 where the signal is. A fade in a part of the sweep or a strong neighbour counts little.
+    let there: Vec<f32> = p.iter().map(|v| ((v / floor.max(1e-20)).log10() / 0.5).clamp(0.0, 1.0)).collect();
+    let mut sum = vec![0f32; n + 1];
+    there.iter().enumerate().for_each(|(i, v)| sum[i + 1] = sum[i] + v);
+    let at = (centre / BIN + (n / 2) as f64).round() as usize;
+    // The first bin of each place that has the centre in it.
+    let places: Vec<usize> = (at.saturating_sub(w)..=at.min(n - w)).collect();
+    let inside = |a: usize| sum[a + w] - sum[a];
+    // The noise starts at the two sides.
+    let side = w / 6;
+    let score = |a: usize| inside(a) - (sum[a] - sum[a.saturating_sub(side)]) - (sum[(a + w + side).min(n)] - sum[a + w]);
+    let best = places.iter().map(|a| score(*a)).fold(f32::MIN, f32::max);
+    if places.iter().all(|a| inside(*a) < 0.5 * w as f32) {
+        return None;
+    }
+    // A width that is not exact gives equal places next to each other.
+    let good: Vec<usize> = places.into_iter().filter(|a| score(*a) > best - 0.5).collect();
+    let middle = good.iter().sum::<usize>() as f64 / good.len() as f64 + (w - 1) as f64 / 2.0;
+    Some((middle - (n / 2) as f64) * BIN)
+}
+
 /// The end of the last symbol or output, seconds from the start of the window.
 fn last_sign(r: &Report) -> f64 {
     let Some(f) = &r.found else { return 0.0 };
@@ -857,6 +896,11 @@ fn analyse(s: &Shared) {
         look_mppt(s, rate, centre, reach, cut, khz).unwrap_or(l)
     };
     let mut sent = Sent::default();
+    let mut radar = decsig_modes::radar::Tracker::default();
+    // The middle of its sweeps in the source, Hz.
+    let mut middle: Option<f64> = None;
+    // Looks that give a different middle.
+    let mut moved = 0;
     let mut lock: Option<Lock> = None;
     // The signals before this time are at their end.
     let mut begin = 0.0f64;
@@ -893,6 +937,8 @@ fn analyse(s: &Shared) {
             held = None;
             home.set(false);
             begin = 0.0;
+            radar = Default::default();
+            middle = None;
             sent = Sent::default();
         }
         // After a slow look, the window also covers all that came since then.
@@ -986,7 +1032,7 @@ fn analyse(s: &Shared) {
                 }
             }
             // A proved signal at the dial takes the box from one that is far from it.
-            if s.near && tune.auto && !is_near(l.centre + l.offset) && !name_only {
+            if s.near && tune.auto && !l.near && !name_only {
                 let (x, t0) = part(newest);
                 if let Some(l) = look_near(&x, rate, false).filter(|l| l.report.state == State::Proved) {
                     name_only = true;
@@ -1015,7 +1061,7 @@ fn analyse(s: &Shared) {
             s.view.lock().unwrap().looked = now;
             continue;
         }
-        let (Look { report: mut r, centre, width }, t0) = result.unwrap_or_else(|| {
+        let (Look { report: mut r, mut centre, mut width }, mut t0) = result.unwrap_or_else(|| {
             let (x, t0) = part(from);
             (look(&x, rate, iq, tune, wide, lock.as_ref().map(|l| l.centre)), t0)
         });
@@ -1037,6 +1083,45 @@ fn analyse(s: &Shared) {
         if s.tune.lock().unwrap().1 != turn {
             continue;
         }
+        if let Some(f) = &mut r.found
+            && let Some(b) = f.map.as_ref().and_then(|m| m.beat)
+        {
+            // A radar repeats in each part of its band, so the test does not find its middle.
+            if tune.auto && iq {
+                let hz = if f.mode == "kontayner" { 14e3 } else { b.sweep.khz() * 1000.0 };
+                let c = sweep_middle(&part(t0).0, rate, centre, hz);
+                // A small change is not worth a jump of the box, and a fade can hide one side.
+                let far = middle.zip(c).is_some_and(|(old, c)| (old - c).abs() >= 500.0);
+                moved = if far { moved + 1 } else { 0 };
+                let c = match (middle, c) {
+                    (Some(old), Some(_)) if moved < 4 => Some(old),
+                    (old, None) => old.filter(|o| (o - centre).abs() < hz / 2.0),
+                    (_, c) => c,
+                };
+                middle = c;
+                if let Some(c) = c.filter(|c| (c - centre).abs() > 1.0) {
+                    let (x, t) = part(t0);
+                    let y = channel(&x, rate, c, CHANNEL);
+                    let again = decsig_modes::radar::read(&y)
+                        .filter(|g| g.map.as_ref().and_then(|m| m.beat).is_some_and(|g| (g.period / b.period - 1.0).abs() < 2e-3));
+                    if let Some(g) = again {
+                        (*f, centre, width, t0) = (g, c, CHANNEL, t);
+                        r.measured = measure(&y);
+                    }
+                }
+            }
+            radar.follow(f, t0, centre);
+            r.state = if f.proved { State::Proved } else { State::Probable };
+            // More looks give a better width, and that can change the name.
+            if let Some(entry) = crate::library::entry(f.mode)
+                && r.candidates.first().is_some_and(|c| c.entry.id != entry.id || c.state != r.state)
+            {
+                r.candidates.remove(0);
+                r.candidates.retain(|c| c.entry.id != entry.id);
+                let score = if f.proved { 0.9 + 0.1 * f.quality } else { 0.4 + 0.4 * f.quality };
+                r.candidates.insert(0, Candidate { entry, score, state: r.state, why: f.why.clone() });
+            }
+        }
         let mode = r.found.as_ref().map(|f| f.mode.to_string());
         let mut v = s.view.lock().unwrap();
         if changed || mode.is_some() && mode != sent.mode {
@@ -1052,8 +1137,10 @@ fn analyse(s: &Shared) {
             // The wide reader has no test for a channel.
             if f.proved && !matches!(f.mode, "hft-ull" | "vdsl2" | "solar-mppt") {
                 let offset = f.offset_hz;
+                let half = f.map.as_ref().and_then(|m| m.beat).map_or(0.0, |b| b.sweep.khz() * 500.0);
+                let near = centre + offset + half > NEAR.0 && centre + offset - half < NEAR.1;
                 home.set(home.get() || is_near(centre + offset));
-                lock = Some(Lock { mode: f.mode.to_string(), centre, offset, end: if name_only { now } else { end }, since: t0 });
+                lock = Some(Lock { mode: f.mode.to_string(), centre, offset, end: if name_only { now } else { end }, since: t0, near });
             }
             v.view = Some(f.view);
             let (points, mut items) = (std::mem::take(&mut f.points), std::mem::take(&mut f.items));
@@ -1147,6 +1234,27 @@ pub fn proved(r: &Report) -> bool {
 mod tests {
     use super::*;
     use decsig_dsp::{FS, Rng, chan, file::write_audio};
+
+    /// A box on one side of a radar moves to the middle of its sweep.
+    #[test]
+    fn the_middle_of_a_sweep() {
+        let rate = 48_000.0;
+        let mut r = Rng::new(2);
+        let x: Vec<C32> = (0..96_000)
+            .map(|i| {
+                let t = (i as f64 / 1200.0).fract() * 0.025;
+                // 10 kHz in 25 ms, 2150 Hz under the dial, and a carrier next to it.
+                let p = std::f64::consts::TAU * (-2150.0 * i as f64 / rate) + std::f64::consts::PI * 4e5 * (t - 0.0125).powi(2);
+                let q = std::f64::consts::TAU * 6000.0 * i as f64 / rate;
+                C32::from_polar(1.0, p as f32) + C32::from_polar(1.0, q as f32) + r.gauss() * 0.5
+            })
+            .collect();
+        for width in [9300.0, 10_000.0, 10_600.0] {
+            let c = sweep_middle(&x, rate, 300.0, width).unwrap();
+            assert!((c + 2150.0).abs() < 350.0, "{width}: {c}");
+        }
+        assert!(sweep_middle(&x, rate, 15_000.0, 10_000.0).is_none());
+    }
 
     /// A live run gives each character one time, in the right order.
     #[test]

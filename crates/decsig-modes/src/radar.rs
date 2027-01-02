@@ -6,6 +6,7 @@
 
 use crate::{Found, Point, View};
 use decsig_dsp::{C32, FS, Rng, cis, median, spec};
+use std::collections::VecDeque;
 use std::f64::consts::{PI, TAU};
 
 /// The picture in place of the bits: delay to the right, Doppler shift upward.
@@ -17,12 +18,43 @@ pub struct Map {
     pub delay: (f64, f64),
     /// Hz to each side of the strongest path.
     pub doppler: f64,
+    /// The strongest path against the path that the live view started with, ms and Hz.
+    pub shift: f64,
+    pub lift: f64,
+    /// Where the sweeps are in time.
+    pub beat: Option<Beat>,
+    /// The same echoes without the still ones.
+    pub moving: Option<Moving>,
+    /// Moving echoes that stay from look to look. The live view finds them.
+    pub echoes: Vec<Echo>,
     /// dB under the strongest path, the highest Doppler shift first.
     pub db: Vec<f32>,
 }
 
+/// The picture of the moving echoes: as wide as the map, with all Doppler shifts that the sweep
+/// rate can show.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Moving {
+    pub high: usize,
+    pub doppler: f64,
+    /// Doppler shifts nearer to zero than this are not in the picture, Hz.
+    pub still: f64,
+    /// dB over the noise round it, the highest Doppler shift first.
+    pub db: Vec<f32>,
+}
+
+/// One moving echo against the strongest path.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Echo {
+    pub ms: f64,
+    pub hz: f64,
+    pub db: f32,
+    /// Seconds from its first look to its last one.
+    pub age: f64,
+}
+
 /// What the signal does.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Sweep {
     /// Repeats each second. 0 = one sweep only.
     pub rate: f64,
@@ -38,6 +70,20 @@ impl Sweep {
     pub fn khz(&self) -> f64 {
         self.slope.abs() / self.rate / 1000.0
     }
+}
+
+/// The sweeps in time, so that the live view can keep them in place.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Beat {
+    /// The time in the window at which the strongest path goes through the centre of the channel, s.
+    pub at: f64,
+    pub period: f64,
+    /// A spectral line of the strongest path against the centre of the channel, Hz. It is one of
+    /// many with the repeat rate between them.
+    pub hz: f64,
+    pub sweep: Sweep,
+    pub gain: f32,
+    pub mirror: f32,
 }
 
 pub const IDS: &[&str] =
@@ -184,8 +230,9 @@ fn top(v: &[f32]) -> usize {
     (0..v.len()).max_by(|a, b| v[*a].total_cmp(&v[*b])).unwrap_or(0)
 }
 
-/// Delay against Doppler for a period of `t` samples.
-fn map(z: &[C32], t: f64) -> Map {
+/// Delay against Doppler for a period of `t` samples. Also the place of the strongest path in
+/// half samples, and its Doppler turn for each period.
+fn map(z: &[C32], t: f64) -> (Map, f64, f64) {
     const WIDE: usize = 256;
     const HIGH: usize = 128;
     let p = profile(z, t);
@@ -220,9 +267,79 @@ fn map(z: &[C32], t: f64) -> Map {
             db[y * WIDE + x] = c.iter().zip(r).map(|(a, b)| a * b).sum::<C32>().norm_sqr();
         }
     }
+    // The echoes at each delay, for all Doppler shifts.
+    let high = (2 * n).next_power_of_two().clamp(64, 512);
+    let moving = (16..=high).contains(&n).then(|| {
+        let mut p = vec![0f32; WIDE * high];
+        for x in 0..WIDE {
+            let mut c = column(left + span * x as f64 / (WIDE - 1) as f64);
+            c.iter_mut().enumerate().for_each(|(k, v)| *v *= cis(-TAU * zero * k as f64));
+            c.resize(high, C32::ZERO);
+            spec::fft(&mut c);
+            // The highest shift first, zero in the middle.
+            (0..high).for_each(|y| p[y * WIDE + x] = c[(high + high / 2 - y) % high].norm_sqr());
+        }
+        moving(p, WIDE, rate)
+    });
     let most = db.iter().copied().fold(1e-20, f32::max);
     db.iter_mut().for_each(|v| *v = 10.0 * (*v / most).max(1e-9).log10());
-    Map { wide: WIDE, high: HIGH, delay: (left, left + span), doppler, db }
+    (
+        Map { wide: WIDE, high: HIGH, delay: (left, left + span), doppler, shift: 0.0, lift: 0.0, beat: None, moving, echoes: vec![], db },
+        first,
+        zero,
+    )
+}
+
+/// Take the still echoes away and compare the rest with the noise round it. `p` is the power, with
+/// the zero shift in the middle line.
+fn moving(mut p: Vec<f32>, wide: usize, rate: f64) -> Moving {
+    let high = p.len() / wide;
+    let bin = rate / high as f64;
+    let mid = high / 2;
+    let line = |p: &[f32], y: usize| median(&mut p[y * wide..][..wide].to_vec());
+    let level: Vec<f32> = (0..high).map(|y| line(&p, y)).collect();
+    let noise = median(&mut level.clone()).max(1e-20);
+    let most = |y: usize| p[y * wide..][..wide].iter().copied().fold(0.0, f32::max);
+    // The still echoes are one ridge round zero. It ends where the strongest echo of a line is near
+    // the noise. The ionosphere makes it some Hz wide.
+    let edge = |up: bool| (1..mid).find(|k| most(if up { mid - k } else { mid + k }) < 30.0 * noise).unwrap_or(mid);
+    let still = edge(true).max(edge(false)).max((1.0 / bin).ceil() as usize);
+    // Each line and then each delay against its own noise: interference fills a line, and a click
+    // fills a delay.
+    for y in 0..high {
+        let g = if y.abs_diff(mid) < still { 0.0 } else { 1.0 / level[y].max(0.3 * noise) };
+        p[y * wide..][..wide].iter_mut().for_each(|v| *v *= g);
+    }
+    for x in 0..wide {
+        let mut c: Vec<f32> = (0..high).filter(|y| y.abs_diff(mid) >= still).map(|y| p[y * wide + x]).collect();
+        let g = if c.len() < 8 { 0.0 } else { 1.0 / median(&mut c).max(0.5) };
+        (0..high).for_each(|y| p[y * wide + x] *= g);
+    }
+    p.iter_mut().for_each(|v| *v = 10.0 * v.max(1e-3).log10());
+    Moving { high, doppler: rate / 2.0, still: still as f64 * bin, db: p }
+}
+
+/// An echo must be this much over the noise, dB. Noise alone stays under 13 dB.
+const ECHO: f32 = 16.0;
+
+/// The tops of a picture of moving echoes: ms, Hz and dB.
+fn tops(m: &Map) -> Vec<(f64, f64, f32)> {
+    let Some(v) = &m.moving else { return vec![] };
+    let mut all: Vec<(f64, f64, f32)> = vec![];
+    let mut order: Vec<usize> = (0..v.db.len()).filter(|i| v.db[*i] > ECHO).collect();
+    order.sort_by(|a, b| v.db[*b].total_cmp(&v.db[*a]));
+    for i in order {
+        let ms = m.delay.0 + (m.delay.1 - m.delay.0) * (i % m.wide) as f64 / (m.wide - 1) as f64;
+        let hz = v.doppler * (1.0 - 2.0 * (i / m.wide) as f64 / v.high as f64);
+        // One echo fills some places next to each other.
+        if all.iter().all(|o| (o.0 - ms).abs() > 0.4 || (o.1 - hz).abs() > 1.5) {
+            all.push((ms, hz, v.db[i]));
+        }
+        if all.len() == 30 {
+            break;
+        }
+    }
+    all
 }
 
 /// The name for the values, and if they prove it.
@@ -323,7 +440,7 @@ fn darn(x: &[C32]) -> Option<Found> {
         let z: Vec<C32> = (0..2 * ((n as f64 * t) as usize + 400).min(part.len()))
             .map(|i| table.iter().map(|k| value(part, i as f64 / 2.0 + *k as f64 * ms / 1000.0 * FS)).sum())
             .collect();
-        map(&z, t)
+        map(&z, t).0
     });
     let most = x.iter().map(|v| v.norm()).fold(1e-9, f32::max);
     Some(Found {
@@ -383,7 +500,7 @@ fn comb(x: &[C32]) -> Option<Found> {
                     why: format!("{same} equal lines, {space:.1} Hz between them"),
                     detail: format!("Comb of {space:.1} Hz"),
                     view: View::Sweep,
-                    points: points(part, x.len() - part.len(), FS / space),
+                    points: points(part, x.len() - part.len(), FS / space, 0.0),
                     ..Default::default()
                 });
             }
@@ -461,30 +578,172 @@ fn repeats(x: &[C32]) -> Option<Found> {
     if gain < 5.0 || s.peak < 0.2 || mirror < 1.6 {
         return None;
     }
-    let (mode, sure) = name(&s);
+    let (mut picture, first, zero) = map(&z, t);
+    let beat = Beat { at: (from as f64 + first / 2.0) / FS, period: t / FS, hz: zero * FS / t, sweep: s, gain, mirror };
+    picture.beat = Some(beat);
+    let mut f = Found { view: View::Sweep, points: points(part, from, t, first / 2.0), map: Some(picture), ..Default::default() };
+    label(&mut f, &beat);
+    Some(f)
+}
+
+/// The name and the text for these values.
+fn label(f: &mut Found, b: &Beat) {
+    let (s, gain, mirror) = (&b.sweep, b.gain, b.mirror);
+    let (mode, sure) = name(s);
     let (count, word) = if s.slope > 0.0 { (s.rate, "up") } else { (s.rate, "down") };
     let pulsed = mode == "kontayner";
-    let detail = if pulsed {
+    f.detail = if pulsed {
         format!("{count:.2} pulses/s, {word}, {:.2} MHz/s", s.slope.abs() / 1e6)
     } else {
         format!("{count:.2} sweeps/s, {word}, {:.1} kHz", s.khz())
     };
-    Some(Found {
-        mode,
-        // A data signal that repeats can look like a weak sweep with no known name.
-        proved: sure && s.line > 8.0 && if mode == "oth-fmcw" { gain > 20.0 && mirror > 5.0 } else { gain > 7.0 },
-        quality: (s.peak * 0.6 + 0.4).min(1.0),
-        why: format!("One sweep repeats each {:.2} ms, {:.0} times over the noise", 1000.0 / s.rate, gain),
-        detail,
-        view: View::Sweep,
-        points: points(part, from, t),
-        map: Some(map(&z, t)),
-        ..Default::default()
-    })
+    f.mode = mode;
+    // A data signal that repeats can look like a weak sweep with no known name.
+    f.proved = sure && s.line > 8.0 && if mode == "oth-fmcw" { gain > 20.0 && mirror > 5.0 } else { gain > 7.0 };
+    f.quality = (s.peak * 0.6 + 0.4).min(1.0);
+    f.why = format!("One sweep repeats each {:.2} ms, {:.0} times over the noise", 1000.0 / s.rate, gain);
 }
 
-/// The frequency at each place in the period, for the strong samples.
-fn points(x: &[C32], from: usize, t: f64) -> Vec<Point> {
+/// Keeps the sweeps and the echoes of a radar in place from one look to the next. Each look
+/// starts at any time and takes its own strongest path as zero. That path changes with fading.
+#[derive(Default)]
+pub struct Tracker {
+    /// The reference path: a time at the centre frequency, the period and a spectral line.
+    at: f64,
+    period: f64,
+    hz: f64,
+    centre: f64,
+    seen: f64,
+    /// The slopes of the last looks. Many paths make one value inexact.
+    slopes: VecDeque<f64>,
+    /// The number of periods and the time of the strongest path in the last looks.
+    times: VecDeque<(f64, f64)>,
+    mode: &'static str,
+    echoes: Vec<Seen>,
+}
+
+/// An echo in some looks: ms, Hz and dB, the first and the last time, and the number of looks.
+struct Seen {
+    at: (f64, f64, f32),
+    first: f64,
+    last: f64,
+    looks: usize,
+}
+
+impl Tracker {
+    /// A path can be this much later or earlier than the reference, s.
+    const PATHS: f64 = 0.004;
+    /// A radar that was silent for this time gets a new reference, s.
+    const REST: f64 = 15.0;
+    /// The looks overlap. After this time, a look has only new sweeps, s.
+    const NEW: f64 = 4.5;
+
+    /// `t0` is the time of the window and `centre` the frequency of its channel.
+    pub fn follow(&mut self, f: &mut Found, t0: f64, centre: f64) {
+        let Some(mut b) = f.map.as_ref().and_then(|m| m.beat) else { return };
+        let slope = b.sweep.slope;
+        // The same path goes through a different centre frequency at a different time.
+        let at = t0 + b.at - (centre - self.centre) / slope;
+        let turns = ((at - self.at) / self.period).round();
+        let late = at - self.at - turns * self.period;
+        let same = self.slopes.back().is_some_and(|s| s * slope > 0.0)
+            && (b.period / self.period - 1.0).abs() < 5e-4
+            && (t0 + b.at - self.seen).abs() < Self::REST
+            && late.abs() < Self::PATHS.min(0.3 * self.period);
+        self.seen = t0 + b.at;
+        if !same {
+            *self = Self {
+                at: t0 + b.at,
+                period: b.period,
+                hz: centre + b.hz,
+                centre,
+                seen: self.seen,
+                slopes: [slope].into(),
+                times: [(0.0, t0 + b.at)].into(),
+                mode: f.mode,
+                echoes: vec![],
+            };
+            self.echoes(f);
+            return;
+        }
+        // The clock of the radar from many looks: one look is not exact enough for a minute.
+        let count = self.times.back().map_or(0.0, |v| v.0) + turns;
+        self.times.push_back((count, at));
+        if self.times.len() > 20 {
+            self.times.pop_front();
+        }
+        let mut v: Vec<f64> = vec![];
+        for (i, a) in self.times.iter().enumerate() {
+            v.extend(self.times.iter().skip(i + 1).filter(|b| (b.0 - a.0) * self.period > 3.0).map(|b| (b.1 - a.1) / (b.0 - a.0)));
+        }
+        if v.len() > 5 {
+            v.sort_by(f64::total_cmp);
+            self.period = v[v.len() / 2];
+        }
+        self.at += turns * self.period;
+        // The zero goes slowly to the path that stays the strongest.
+        self.at += (0.3 * (at - self.at)).clamp(-2e-5, 2e-5);
+        let late = at - self.at;
+        let rate = 1.0 / self.period;
+        let turn = (centre + b.hz - self.hz) / rate;
+        let lift = (turn - turn.round()) * rate;
+        if lift.abs() < 0.3 {
+            self.hz += 0.2 * lift;
+        }
+        if let Some(m) = &mut f.map {
+            m.shift = late * 1000.0;
+            m.lift = if lift.abs() < 3.0 { lift } else { 0.0 };
+        }
+        let part = (late / self.period) as f32;
+        f.points.iter_mut().for_each(|p| p.v.im = (p.v.im + part).rem_euclid(1.0));
+        self.slopes.push_back(slope);
+        if self.slopes.len() > 15 {
+            self.slopes.pop_front();
+        }
+        let mut v: Vec<f64> = self.slopes.iter().copied().collect();
+        v.sort_by(f64::total_cmp);
+        b.sweep.slope = v[v.len() / 2];
+        if let Some(m) = &mut f.map {
+            m.beat = Some(b);
+        }
+        label(f, &b);
+        // The width is near the limit of the name: keep the old name.
+        let near = [8.0, 10.0, 12.0, 15.0, 30.0].iter().any(|w| (b.sweep.khz() / w - 1.0).abs() < 0.09);
+        if self.mode == "jorn" && f.mode == "oth-fmcw" && near {
+            (f.mode, f.proved) = ("jorn", false);
+        }
+        self.mode = f.mode;
+        self.echoes(f);
+    }
+
+    /// Keep the moving echoes that are in old and in new sweeps. Interference does not stay at one
+    /// delay and one Doppler shift.
+    fn echoes(&mut self, f: &mut Found) {
+        let Some(m) = &mut f.map else { return };
+        let now = self.seen;
+        for (ms, hz, db) in tops(m) {
+            let at = (ms + m.shift, hz + m.lift, db);
+            let near = |s: &&mut Seen| (s.at.0 - at.0).abs() < 0.35 && (s.at.1 - at.1).abs() < 1.2;
+            match self.echoes.iter_mut().filter(near).min_by(|a, b| (a.at.1 - at.1).abs().total_cmp(&(b.at.1 - at.1).abs())) {
+                Some(s) if s.last == now => s.at.2 = s.at.2.max(at.2),
+                Some(s) => (s.at, s.last, s.looks) = (at, now, s.looks + 1),
+                None => self.echoes.push(Seen { at, first: now, last: now, looks: 1 }),
+            }
+        }
+        self.echoes.retain(|s| now - s.last < 3.0);
+        m.echoes = self
+            .echoes
+            .iter()
+            .filter(|s| s.last - s.first >= Self::NEW && s.looks >= 3)
+            .map(|s| Echo { ms: s.at.0, hz: s.at.1, db: s.at.2, age: s.last - s.first })
+            .collect();
+        m.echoes.sort_by(|a, b| b.db.total_cmp(&a.db));
+    }
+}
+
+/// The frequency at each place in the period, for the strong samples. The sample `first` is in the
+/// middle.
+fn points(x: &[C32], from: usize, t: f64, first: f64) -> Vec<Point> {
     let mut e: Vec<f32> = x.iter().map(|v| v.norm_sqr()).collect();
     let k = e.len() * 9 / 10;
     let limit = *e.select_nth_unstable_by(k, |a, b| a.total_cmp(b)).1 * 0.35;
@@ -493,7 +752,7 @@ fn points(x: &[C32], from: usize, t: f64) -> Vec<Point> {
         .filter(|i| x[i + 1].norm_sqr() > limit && x[i + 3].norm_sqr() > limit)
         .map(|i| {
             let d: C32 = (0..4).map(|k| x[i + k + 1] * x[i + k].conj()).sum();
-            let place = ((i as f64 + 2.0) / t).fract() as f32;
+            let place = ((i as f64 + 2.0 - first) / t + 0.5).rem_euclid(1.0) as f32;
             Point { t: (from + i) as f64 / FS, v: C32::new(d.arg() / PI as f32 * 1.5, place) }
         })
         .collect()
@@ -561,7 +820,7 @@ fn single(x: &[C32]) -> Option<Found> {
         why: format!("One straight line of {:.1} kHz/s", best / 1000.0),
         detail: format!("{:.0} kHz/s, in the centre at {mid:.2} s", best / 1000.0),
         view: View::Sweep,
-        points: points(&x[a..(a + 960).min(x.len())], a, 960.0),
+        points: points(&x[a..(a + 960).min(x.len())], a, 960.0, 480.0),
         ..Default::default()
     })
 }
@@ -660,6 +919,69 @@ mod tests {
         for seed in 1..9 {
             let x = chan::pass(&chirp(&mut Rng::new(1), 16.0), &chan::model("awgn").unwrap(), 15.0, 7.0, seed);
             assert_eq!(read(&x).map(|f| f.mode), Some("chirpsounder"), "{seed}");
+        }
+    }
+
+    #[test]
+    fn the_sweeps_stay_in_place() {
+        // The path that is 1 ms later becomes the strongest one.
+        let x = sweeps(20.0, 40.0, 10e3, 0.025);
+        let y: Vec<C32> = (0..x.len())
+            .map(|i| {
+                let u = (i as f32 / x.len() as f32 * 3.0 - 1.0).clamp(0.0, 1.0);
+                x[i] * (1.0 - 0.7 * u) + if i < 12 { C32::ZERO } else { x[i - 12] * (0.3 + 0.7 * u) }
+            })
+            .collect();
+        let y = chan::pass(&y, &chan::model("awgn").unwrap(), 20.0, 0.0, 3);
+        let mut t = Tracker::default();
+        let mut shifts = vec![];
+        for k in 0..12 {
+            let from = (f64::from(k) * 1.37 * FS) as usize;
+            let mut f = read(&y[from..(from + 48_000).min(y.len())]).unwrap();
+            t.follow(&mut f, from as f64 / FS, 0.0);
+            let m = f.map.unwrap();
+            assert!(m.lift.abs() < 0.3, "{}", m.lift);
+            shifts.push(m.shift);
+            // The first path stays in the middle, and the later one is 0.04 to the right.
+            let mut near: Vec<f32> = f.points.iter().filter(|p| p.v.re.abs() < 0.04).map(|p| p.v.im).collect();
+            let middle = median(&mut near);
+            assert!((0.47..0.57).contains(&middle), "{k}: {middle}");
+        }
+        // The change of the path shows at once. Then the zero goes slowly to the new path.
+        let jump = shifts.iter().position(|s| *s > 0.5).unwrap();
+        assert!(shifts[..jump].iter().all(|s| s.abs() < 0.1) && (shifts[jump] - 1.0).abs() < 0.1, "{shifts:?}");
+        assert!(shifts[jump..].windows(2).all(|s| (-0.25..0.05).contains(&(s[1] - s[0]))), "{shifts:?}");
+    }
+
+    #[test]
+    fn a_moving_echo_stays_and_noise_does_not() {
+        // A direct path with fading and a second still one. The echo is 30 dB weaker.
+        let x = sweeps(24.0, 40.0, 10e3, 0.025);
+        for (gain, count) in [(0.0316f32, 1), (0.0, 0)] {
+            let mut r = Rng::new(7);
+            let y: Vec<C32> = (0..x.len())
+                .map(|i| {
+                    let t = i as f64 / FS;
+                    let fade = cis(TAU * 0.4 * t) * 0.5 + cis(-TAU * 0.3 * t) * 0.4;
+                    let old = |d: usize| if i < d { C32::ZERO } else { x[i - d] };
+                    x[i] + old(20) * fade + old(50) * cis(-TAU * 11.3 * t) * gain + r.gauss() * 0.3
+                })
+                .collect();
+            let mut t = Tracker::default();
+            let mut last = vec![];
+            for k in 0..14 {
+                let from = (f64::from(k) * 1.3 * FS) as usize;
+                let mut f = read(&y[from..from + 48_000]).unwrap();
+                t.follow(&mut f, from as f64 / FS, 0.0);
+                last = f.map.unwrap().echoes;
+                if k < 3 || count == 0 {
+                    assert!(last.is_empty(), "{k}: {last:?}");
+                }
+            }
+            assert_eq!(last.len(), count, "{last:?}");
+            if let Some(e) = last.first() {
+                assert!((e.ms - 50.0 / 12.0).abs() < 0.15 && (e.hz + 11.3).abs() < 0.3, "{e:?}");
+            }
         }
     }
 

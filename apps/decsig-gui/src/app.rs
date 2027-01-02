@@ -12,7 +12,6 @@ use decsig_engine::measure::{ACF_MS, BAUD_MAX};
 use decsig_engine::monitor::{self, Band, Monitor};
 use decsig_engine::{Report, State};
 use decsig_modes::codes::{self, Code};
-use decsig_modes::radar::Map;
 use decsig_modes::{Item, Out, Point, View};
 use eframe::egui::{self, Align2, Color32, ColorImage, Pos2, Rect, RichText, Sense, Stroke, Ui, pos2, vec2};
 use std::collections::VecDeque;
@@ -62,6 +61,7 @@ use crate::fax_file::FaxFile;
 use crate::freq_display;
 use crate::history::History;
 use crate::look::PANEL;
+use crate::looks::Looks;
 use crate::radio_panel::{Move, Radio};
 use decsig_modes::fax::Page;
 
@@ -263,6 +263,13 @@ pub struct App {
     reader: Reader,
     /// Bits in one frame of the mode, for the raster.
     frame: usize,
+    /// The last looks at a radar, and the sweeps since the last one.
+    looks: Looks,
+    sweeps: Vec<Point>,
+    reports: u64,
+    /// Show only the moving echoes.
+    pub moving: bool,
+    wheel: f32,
     page: Page,
     fax_file: FaxFile,
     /// The page length, the lines below the view and the size of the drawn picture.
@@ -340,6 +347,11 @@ impl App {
             show: Show::Decoder,
             reader: Reader::new(),
             frame: 0,
+            looks: Looks::default(),
+            sweeps: vec![],
+            reports: 0,
+            moving: false,
+            wheel: 0.0,
             page: Default::default(),
             fax_file: FaxFile::default(),
             fax_at: Default::default(),
@@ -412,6 +424,8 @@ impl App {
         }
         self.waterfall.clear();
         self.aircraft = Aircraft::default();
+        self.looks.clear();
+        self.sweeps.clear();
         (self.report, self.view, self.khz, self.rate, self.clock) = (None, None, None, 0.0, 0.0);
         self.clear();
     }
@@ -473,10 +487,13 @@ impl App {
             self.view = None;
             self.band = None;
             self.aircraft.moved();
+            self.looks.clear();
         }
         (self.rate, self.iq, self.khz, self.centre, self.cost) = (v.rate, v.iq, v.khz, v.centre, v.cost);
         (self.failed, self.view) = (v.failed, v.view.or(self.view));
         self.status.clone_from(&v.status);
+        let news = self.reports != v.reports;
+        self.reports = v.reports;
         self.report.clone_from(&v.report);
         if let Some(b) = &mut v.band {
             self.radio.take(b);
@@ -491,6 +508,17 @@ impl App {
         drop(v);
         if fresh {
             self.clear();
+        }
+        if let Some(m) = self.report.as_ref().and_then(|r| r.found.as_ref()).and_then(|f| f.map.as_ref()) {
+            self.sweeps.extend(&points);
+            if news {
+                self.looks.push(now, m, std::mem::take(&mut self.sweeps));
+            }
+        } else {
+            self.sweeps.clear();
+            if fresh {
+                self.looks.clear();
+            }
         }
         self.wait.extend(points);
         items.into_iter().for_each(|i| self.item(i));
@@ -996,7 +1024,8 @@ impl App {
                 let room = h as f32 - top;
                 d.hline((top + room / 2.0) as usize, AXIS);
                 // One period from left to right, 8 kHz from the bottom to the top.
-                for p in &self.dots {
+                let old = self.looks.back().and(self.looks.get()).map(|l| &l.dots);
+                for p in old.into_iter().flatten().chain(self.dots.iter().filter(|_| old.is_none())) {
                     d.dot(p.v.im * w as f32, top + room * (0.5 - p.v.re * 0.48));
                 }
             }
@@ -1117,9 +1146,10 @@ impl App {
         let inner = Rect::from_min_max(rect.min + vec2(4.0, 18.0), rect.max - vec2(4.0, 3.0));
         let (r, [w, h]) = snap(ui.ctx(), inner);
         let (mut name, mut note) = ("BIT RASTER", String::new());
-        let report = self.report.clone();
-        if let Some(m) = report.as_ref().and_then(|r| r.found.as_ref()).and_then(|f| f.map.as_ref()) {
-            return self.paths(ui, rect, r, [w, h], m);
+        let radar = self.report.as_ref().and_then(|r| r.found.as_ref()).is_some_and(|f| f.map.is_some());
+        // The last looks stay when the radar stops.
+        if !self.looks.is_empty() && (radar || self.bits.is_empty() && self.page.is_empty() && self.text.is_empty()) {
+            return self.paths(ui, rect);
         }
         if self.frame > 0 && !self.bits.is_empty() {
             // Whole pixels for each bit, so that no bit is lost.
@@ -1242,46 +1272,131 @@ impl App {
     }
 
     /// The echoes of a radar: the delay from left to right, the Doppler shift from bottom to top.
-    fn paths(&mut self, ui: &mut Ui, rect: Rect, r: Rect, [w, h]: [usize; 2], m: &Map) {
-        const RANGE: f32 = 40.0;
+    fn paths(&mut self, ui: &mut Ui, rect: Rect) {
+        const BAR: f32 = 12.0;
+        let inner = Rect::from_min_max(rect.min + vec2(4.0, 18.0), rect.max - vec2(4.0, BAR + 4.0));
+        let (r, [w, h]) = snap(ui.ctx(), inner);
+        let bar = Rect::from_min_max(pos2(r.left(), r.bottom() + 2.0), pos2(r.right(), r.bottom() + 2.0 + BAR));
+        self.look_back(ui, r, bar);
+        let Some(m) = self.looks.get() else { return };
+        let (f, moving) = match &m.moving {
+            Some(f) if self.moving => (f, true),
+            _ => (&m.all, false),
+        };
         let colours = crate::look::palette();
         let place = |i: usize, n: usize, of: usize| {
             let f = ((i as f32 + 0.5) * of as f32 / n as f32 - 0.5).clamp(0.0, of as f32 - 1.001);
             (f as usize, f.fract())
         };
-        let mut img = ColorImage::filled([w, h], WELL);
+        let mut img = ColorImage::filled([w, h], colours[0]);
+        // The echoes stay in place when a different path is the strongest one.
+        let span = m.delay.1 - m.delay.0;
+        let right = (m.shift / span * w as f64).round() as i64;
+        let up = (m.lift / (2.0 * f.doppler) * h as f64).round() as i64;
+        let inside = |i: usize, by: i64, n: usize| usize::try_from(i as i64 - by).ok().filter(|i| *i < n);
         for y in 0..h {
-            let (b, v) = place(y, h, m.high);
+            let Some((b, v)) = inside(y, -up, h).map(|y| place(y, h, f.high)) else { continue };
             for x in 0..w {
-                let (a, u) = place(x, w, m.wide);
-                let at = |a: usize, b: usize| m.db[b * m.wide + a];
-                let db = (at(a, b) * (1.0 - u) + at(a + 1, b) * u) * (1.0 - v) + (at(a, b + 1) * (1.0 - u) + at(a + 1, b + 1) * u) * v;
-                img.pixels[y * w + x] = colours[((1.0 + db / RANGE).clamp(0.0, 1.0) * 255.0) as usize];
+                let Some((a, u)) = inside(x, right, w).map(|x| place(x, w, m.wide)) else { continue };
+                let at = |a: usize, b: usize| f32::from(f.level[b * m.wide + a]);
+                let c = (at(a, b) * (1.0 - u) + at(a + 1, b) * u) * (1.0 - v) + (at(a, b + 1) * (1.0 - u) + at(a + 1, b + 1) * u) * v;
+                img.pixels[y * w + x] = colours[c as usize];
             }
         }
         self.p_bits.show(ui, r, img);
         let p = ui.painter_at(rect);
-        let text = |at: egui::Pos2, side: Align2, s: String| {
-            let g = p.layout_no_wrap(s, font(10.0), TEXT);
+        let text = |at: egui::Pos2, side: Align2, s: String, colour: Color32| {
+            let g = p.layout_no_wrap(s, font(10.0), colour);
             let place = side.anchor_size(at, g.size());
             p.rect_filled(place.expand(1.0), 0.0, Color32::from_black_alpha(150));
-            p.galley(place.min, g, TEXT);
+            p.galley(place.min, g, colour);
         };
-        text(r.left_top() + vec2(2.0, 2.0), Align2::LEFT_TOP, format!("+{:.0} Hz", m.doppler));
-        text(r.left_center() + vec2(2.0, 0.0), Align2::LEFT_CENTER, "0 Hz".into());
-        text(r.left_bottom() + vec2(2.0, -2.0), Align2::LEFT_BOTTOM, format!("-{:.0} Hz", m.doppler));
+        text(r.left_top() + vec2(2.0, 2.0), Align2::LEFT_TOP, format!("+{:.0} Hz", f.doppler), TEXT);
+        text(r.left_center() + vec2(2.0, 0.0), Align2::LEFT_CENTER, "0 Hz".into(), TEXT);
+        text(r.left_bottom() + vec2(2.0, -2.0), Align2::LEFT_BOTTOM, format!("-{:.0} Hz", f.doppler), TEXT);
         // A mark at each full step of the delay.
-        let span = m.delay.1 - m.delay.0;
+        let across = |ms: f64| r.left() + ((ms - m.delay.0) / span) as f32 * r.width();
         let step = [0.5, 1.0, 2.0, 5.0].into_iter().find(|s| span / s <= 6.0).unwrap_or(10.0);
         for i in 0..=(m.delay.1 / step) as usize {
             let ms = i as f64 * step;
-            let x = r.left() + ((ms - m.delay.0) / span) as f32 * r.width();
+            let x = across(ms);
             if x < r.right() - 14.0 {
-                text(egui::pos2(x, r.bottom() - 2.0), Align2::CENTER_BOTTOM, format!("{ms}"));
+                text(pos2(x, r.bottom() - 2.0), Align2::CENTER_BOTTOM, format!("{ms}"), TEXT);
+            }
+        }
+        for e in &m.echoes {
+            let at = pos2(across(e.ms), r.center().y - (e.hz / f.doppler) as f32 * r.height() / 2.0);
+            if r.contains(at) {
+                p.circle_stroke(at, 7.0, Stroke::new(1.0, GOOD));
+                text(at + vec2(10.0, 0.0), Align2::LEFT_CENTER, format!("{:.1} ms {:+.1} Hz", e.ms, e.hz), GOOD);
             }
         }
         title(&p, rect, "DELAY AND DOPPLER");
-        p.text(rect.right_top() + vec2(-5.0, 2.0), Align2::RIGHT_TOP, "delay in ms, 40 dB", font(10.0), DIM);
+        let note = match self.looks.back() {
+            Some(s) => format!("{s:.0} s ago, double-click for now"),
+            None if moving => format!("delay in ms, over the noise, still echoes under {:.1} Hz removed", m.still),
+            None => "delay in ms, 40 dB".into(),
+        };
+        p.text(rect.right_top() + vec2(-5.0, 2.0), Align2::RIGHT_TOP, note, font(10.0), DIM);
+        // The place of the look in the last looks.
+        let n = self.looks.len() as f32;
+        let wide = (bar.width() / n).max(14.0);
+        let x = bar.left() + (bar.width() - wide) * self.looks.index() as f32 / (n - 1.0).max(1.0);
+        p.rect_filled(bar, 0.0, PANEL);
+        p.rect_filled(Rect::from_min_max(pos2(x, bar.top() + 1.0), pos2(x + wide, bar.bottom() - 1.0)), 0.0, HEAD);
+        let at = Rect::from_min_size(rect.min + vec2(126.0, 1.0), vec2(110.0, 15.0));
+        let mut u = ui.new_child(egui::UiBuilder::new().max_rect(at));
+        u.spacing_mut().button_padding.y = 0.0;
+        let tip = "Remove the still echoes, and show what moves";
+        if u.selectable_label(self.moving, RichText::new("Moving echoes").size(10.0)).on_hover_text(tip).clicked() {
+            self.moving = !self.moving;
+        }
+    }
+
+    /// Go back to an old look with the bar or the wheel.
+    fn look_back(&mut self, ui: &mut Ui, r: Rect, bar: Rect) {
+        let a = ui.interact(r, ui.id().with("radar"), Sense::click());
+        let b = ui.interact(bar, ui.id().with("radar bar"), Sense::click_and_drag());
+        let last = self.looks.len().saturating_sub(1);
+        if let Some(p) = b.interact_pointer_pos() {
+            let u = ((p.x - bar.left()) / bar.width()).clamp(0.0, 1.0);
+            self.looks.show((u * last as f32).round() as usize);
+        }
+        if a.hovered() || b.hovered() {
+            self.wheel += ui.input(|i| i.smooth_scroll_delta().y);
+            let n = (self.wheel / 20.0).trunc();
+            self.wheel -= n * 20.0;
+            if n != 0.0 {
+                let i = self.looks.index() as i64 - n as i64;
+                self.looks.show(i.clamp(0, last as i64) as usize);
+            }
+        }
+        if a.double_clicked() || b.double_clicked() {
+            self.looks.show(last);
+        }
+    }
+
+    /// The moving echoes of a radar in words.
+    fn echo_text(&self) -> String {
+        let Some(l) = self.looks.get() else { return "A radar sends no data. The delay and Doppler view shows its echoes.".into() };
+        if l.moving.is_none() {
+            return "A radar sends no data. The delay and Doppler view shows its echoes.".into();
+        }
+        let mut s = String::from("A radar sends no data. Its echoes show what moves.\n\n");
+        if l.echoes.is_empty() {
+            return s + "No moving echo is strong enough.";
+        }
+        let hz = self.khz.map_or(0.0, |k| k * 1000.0 + self.shown_centre());
+        for e in &l.echoes {
+            s += &format!("Moving echo: {:+.1} ms, {:+.1} Hz, {:.0} dB, {:.0} s\n", e.ms, e.hz, e.db, e.age);
+            s += &format!("  path {:+.0} km", e.ms * 299.792);
+            if hz > 1e6 {
+                let speed = e.hz * 299_792_458.0 / hz;
+                s += &format!(", {:.0} m/s {}", speed.abs(), if speed > 0.0 { "shorter" } else { "longer" });
+            }
+            s += "\n";
+        }
+        s + "\nAgainst the strongest path. An echo can be an aircraft, a meteor trail or the ionosphere."
     }
 
     fn card(&self, ui: &mut Ui) {
@@ -1341,7 +1456,7 @@ impl App {
         let mut note = String::new();
         let radar = self.report.as_ref().and_then(|r| r.top()).is_some_and(|t| t.entry.group == "Radar and sounders");
         if radar && self.text.is_empty() {
-            note = "A radar sends no data. The delay and Doppler view shows its echoes.".into();
+            note = self.echo_text();
         } else if read && bits.is_empty() {
             note = if self.text.is_empty() { "No bits yet".into() } else { "This mode gives text, not raw bits".into() };
         } else if read {

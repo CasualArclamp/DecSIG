@@ -50,6 +50,8 @@ Get the program for Windows or Linux from the
 - "Stop" stops the file, the sound card or the receiver.
 - Weather fax: "Save PNG" above the picture saves all its lines. Use the wheel, a drag or the bar at
   the right to see earlier lines. Double-click the picture to follow the newest line.
+- Radar: the bar below the echoes goes back through the last 300 looks. "Moving echoes" removes
+  the still echoes and shows what moves.
 - "History" in the DECODER panel shows the earlier messages.
 - Select a code in the DECODER panel to read raw bits: ASCII, ITA1, ITA2, MTK-2,
   CCIR 476, hex or binary. "Auto" finds the correct code, start bit, bit order and

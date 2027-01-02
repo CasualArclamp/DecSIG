@@ -17,6 +17,7 @@ mod fax_file;
 mod freq_display;
 mod history;
 mod look;
+mod looks;
 mod radio_panel;
 mod select;
 mod views;
@@ -61,6 +62,7 @@ fn main() -> eframe::Result {
     let monitor = value("--monitor").and_then(|v| v.parse().ok());
     let picture = value("--picture").map(Into::into);
     let from = value("--drag-at").and_then(|v| v.parse().ok()).unwrap_or(0.0);
+    let moving = a.iter().any(|v| v == "--moving");
     let right = a.iter().any(|v| v == "--right");
     let history = a.iter().any(|v| v == "--history");
     let about = a.iter().any(|v| v == "--about");
@@ -98,6 +100,7 @@ fn main() -> eframe::Result {
             app.test_right = right;
             app.test_from = from;
             app.test_picture = picture;
+            app.moving = moving;
             for d in drags.trim_end_matches('+').split(';') {
                 let v: Vec<f32> = d.split(',').filter_map(|v| v.parse().ok()).collect();
                 if let [a, b, c, d] = v[..] {

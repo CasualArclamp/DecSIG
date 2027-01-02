@@ -552,6 +552,29 @@ true proportions. The window keeps the last 3000 lines, 25 minutes at 120 lines 
 signal goes away, its last picture stays in memory until the next one or until the window closes.
 "Save last fax" saves it.
 
+## Radar views
+
+The live view follows a radar from look to look:
+
+- The sweep stays in place. Before, each look put it at a random place in its period.
+- The first strong path stays at 0 ms. The strongest path changes with fading, and the picture
+  moved with it. Now the zero goes slowly to a new path, 0.02 ms for each look.
+- The width is the median of 15 looks, so the name does not change with each fade.
+- Auto measures the middle of the sweep in the spectrum and puts the box there.
+
+"Moving echoes" compares each delay and Doppler shift with the noise round it. The still echoes
+are one ridge round 0 Hz, and it leaves the picture. An echo gets a mark when it is 16 dB over
+the noise, and stays at its place for 4.5 seconds or more. Noise alone stayed under 15.3 dB.
+
+The check used 80 seconds of an over-the-horizon radar at 23599 kHz from an RTL-SDR V4:
+
+- The box stayed within 10 Hz, the name did not change, and no moving echo was there.
+- A test echo that was 32 dB weaker, 4.2 ms later and 9 Hz higher got a mark. The strongest path
+  has parts some tenths of a ms apart, so the delay was 4.5 ms.
+
+No real aircraft is confirmed. The sweep rate limits the Doppler shift: 40 sweeps a second show
+-20 to +20 Hz, and a faster echo shows at a wrong shift.
+
 ## Solar MPPT noise
 
 A power converter switches its current at a fixed rate, and makes a band of noise at each
