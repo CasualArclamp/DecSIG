@@ -547,6 +547,11 @@ that signal, or the exact edge is lost:
 The live engine cuts the signal into windows, and a window can start at any time. Each line now
 goes to its place from its exact time, so the picture does not jump to the side between windows.
 
+The PNG file has one pixel line for each line of the fax and is 1810 pixels wide. This gives the
+true proportions. The window keeps the last 3000 lines, 25 minutes at 120 lines a minute. When the
+signal goes away, its last picture stays in memory until the next one or until the window closes.
+"Save last fax" saves it.
+
 ## Solar MPPT noise
 
 A power converter switches its current at a fixed rate, and makes a band of noise at each

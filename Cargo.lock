@@ -791,6 +791,7 @@ dependencies = [
  "decsig-modes",
  "eframe",
  "mimalloc",
+ "png",
  "rfd",
 ]
 

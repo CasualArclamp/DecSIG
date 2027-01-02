@@ -45,7 +45,7 @@ pub fn folder() -> Option<PathBuf> {
 }
 
 /// "2026-12-30 20:41:05 UTC" from the seconds since 1970.
-fn utc(secs: u64) -> String {
+pub fn utc(secs: u64) -> String {
     let (days, s) = ((secs / 86400) as i64, secs % 86400);
     // Civil date from a day count, in years that start in March.
     let z = days + 719_468;

@@ -58,10 +58,12 @@ impl Show {
 }
 
 use crate::aircraft::Aircraft;
+use crate::fax_file::FaxFile;
 use crate::freq_display;
 use crate::history::History;
 use crate::look::PANEL;
 use crate::radio_panel::{Move, Radio};
+use decsig_modes::fax::Page;
 
 const DIAL_HEIGHT: f32 = 26.0;
 
@@ -241,6 +243,10 @@ pub struct App {
     pub test_drop: bool,
     /// The drags use the right button.
     pub test_right: bool,
+    /// Save the picture of a fax here at the time of the screenshot.
+    pub test_picture: Option<PathBuf>,
+    /// The drags start at this time, s.
+    pub test_from: f64,
     test_step: u32,
     /// Points that wait for their time, and points on show.
     wait: VecDeque<Point>,
@@ -257,9 +263,12 @@ pub struct App {
     reader: Reader,
     /// Bits in one frame of the mode, for the raster.
     frame: usize,
-    page: decsig_modes::fax::Page,
-    /// The page length and the size of the drawn picture.
-    fax_at: (usize, [usize; 2]),
+    page: Page,
+    fax_file: FaxFile,
+    /// The page length, the lines below the view and the size of the drawn picture.
+    fax_at: (usize, usize, [usize; 2]),
+    /// Lines of the page below the view. 0 follows the newest line.
+    fax_back: f64,
     p_dots: Picture,
     p_bits: Picture,
     p_fax: Picture,
@@ -318,6 +327,8 @@ impl App {
             test_drags: vec![],
             test_drop: true,
             test_right: false,
+            test_picture: None,
+            test_from: 0.0,
             test_step: 0,
             wait: VecDeque::new(),
             dots: VecDeque::new(),
@@ -330,7 +341,9 @@ impl App {
             reader: Reader::new(),
             frame: 0,
             page: Default::default(),
+            fax_file: FaxFile::default(),
             fax_at: Default::default(),
+            fax_back: 0.0,
             p_dots: Picture::default(),
             p_bits: Picture::default(),
             p_fax: Picture::default(),
@@ -433,8 +446,9 @@ impl App {
         self.bits.clear();
         self.data.clear();
         self.reader.clear();
-        self.page.clear();
+        self.fax_file.keep(std::mem::take(&mut self.page));
         self.fax_at = Default::default();
+        self.fax_back = 0.0;
         self.frame = 0;
     }
 
@@ -522,6 +536,11 @@ impl App {
             Out::Plane(p) => self.aircraft.fleet.add(i.t, &p),
             Out::Row(r) => {
                 self.page.push(r);
+                self.fax_file.line(self.khz.map(|k| k + self.shown_centre() / 1000.0));
+                // The view stays in place when the user looks at older lines.
+                if self.fax_back > 0.0 {
+                    self.fax_back += 1.0;
+                }
                 // A full page keeps its length.
                 self.fax_at = Default::default();
             }
@@ -1118,17 +1137,24 @@ impl App {
             self.p_bits.show(ui, r, img);
             note = format!("{} bits a row, one frame", self.frame);
         } else if !self.page.is_empty() {
-            let at = (self.page.len(), [w, h]);
+            self.scroll_picture(ui, r, [w, h]);
+            let back = self.fax_back.round() as usize;
+            let at = (self.page.len(), back, [w, h]);
             if self.fax_at != at {
                 self.fax_at = at;
-                let (grey, used) = self.page.image(w, h);
+                let (grey, used) = self.page.image(w, h, back);
                 let mut img = ColorImage::filled([w, h], WELL);
                 img.pixels[..w * used].iter_mut().zip(&grey).for_each(|(p, v)| *p = Color32::from_gray(*v));
                 self.p_fax.set(ui, img);
             }
             self.p_fax.draw(ui, r);
+            self.picture_bar(ui, r, h);
             name = "PICTURE";
-            note = format!("{} lines, {}", at.0, self.page.note());
+            note = if back > 0 {
+                format!("{back} newer lines below, double-click for the newest")
+            } else {
+                format!("{} lines, {}", at.0, self.page.note())
+            };
         } else {
             p.text(
                 inner.center(),
@@ -1139,7 +1165,80 @@ impl App {
             );
         }
         title(&p, rect, name);
-        p.text(rect.right_top() + vec2(-5.0, 2.0), Align2::RIGHT_TOP, note, font(10.0), DIM);
+        let colour = self.save_picture(ui, rect, &mut note);
+        p.text(rect.right_top() + vec2(-5.0, 2.0), Align2::RIGHT_TOP, note, font(10.0), colour);
+    }
+
+    /// Move through a long fax with the wheel, a drag of the picture or the bar at the right.
+    fn scroll_picture(&mut self, ui: &mut Ui, r: Rect, [w, h]: [usize; 2]) {
+        let step = Page::step(w);
+        let most = (self.page.len() as f64 - h as f64 * step).max(0.0);
+        // Lines for each point of the screen.
+        let scale = step * f64::from(ui.ctx().pixels_per_point());
+        let a = ui.interact(r, ui.id().with("fax"), Sense::click_and_drag());
+        let bar = Rect::from_min_max(pos2(r.right() - 12.0, r.top()), r.max);
+        let b = ui.interact(bar, ui.id().with("fax bar"), Sense::click_and_drag());
+        if most > 0.0 {
+            if a.hovered() || b.hovered() {
+                self.fax_back += f64::from(ui.input(|i| i.smooth_scroll_delta.y)) * scale;
+            }
+            self.fax_back += f64::from(a.drag_delta().y) * scale;
+            if let Some(p) = b.interact_pointer_pos() {
+                // The middle of the bar goes to the pointer.
+                let len = self.page.len() as f64;
+                let y = f64::from((p.y - r.top()) / r.height()) * len;
+                self.fax_back = len - y - (len - most) / 2.0;
+            }
+        }
+        if a.double_clicked() {
+            self.fax_back = 0.0;
+        }
+        // Less than one line from the end follows the newest line.
+        self.fax_back = self.fax_back.min(most);
+        if self.fax_back < 1.0 {
+            self.fax_back = 0.0;
+        }
+    }
+
+    /// The part of the fax on show.
+    fn picture_bar(&self, ui: &Ui, r: Rect, h: usize) {
+        let len = self.page.len() as f64;
+        let show = h as f64 * Page::step(self.fax_at.2[0]);
+        if show >= len {
+            return;
+        }
+        let y = |line: f64| r.top() + r.height() * (line / len) as f32;
+        let end = len - self.fax_back;
+        let p = ui.painter_at(r);
+        p.rect_filled(Rect::from_min_max(pos2(r.right() - 8.0, r.top()), r.max), 0.0, PANEL);
+        p.rect_filled(Rect::from_min_max(pos2(r.right() - 7.0, y(end - show)), pos2(r.right() - 1.0, y(end))), 0.0, HEAD);
+    }
+
+    /// The button that saves a fax. It stays when the signal is gone.
+    fn save_picture(&mut self, ui: &mut Ui, rect: Rect, note: &mut String) -> Color32 {
+        self.fax_file.look();
+        let here = !self.page.is_empty() && self.bits.is_empty();
+        if !here && !self.fax_file.has_last() {
+            return DIM;
+        }
+        let (text, tip) = if here {
+            ("Save PNG", "Save all lines of this picture as a PNG file")
+        } else {
+            ("Save last fax", "Save the last weather fax as a PNG file")
+        };
+        let at = rect.min + vec2(if here { 62.0 } else { 82.0 }, 1.0);
+        let button = egui::Button::new(RichText::new(text).size(10.0)).small();
+        let mut u = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(at, vec2(110.0, 15.0))));
+        if u.add_enabled(!self.fax_file.busy(), button).on_hover_text(tip).clicked() {
+            self.fax_file.save(&self.page);
+        }
+        match &self.fax_file.note {
+            Some((t, bad)) => {
+                note.clone_from(t);
+                if *bad { BAD } else { GOOD }
+            }
+            None => DIM,
+        }
     }
 
     /// The echoes of a radar: the delay from left to right, the Doppler shift from bottom to top.
@@ -1313,6 +1412,9 @@ impl App {
         let Some((path, after)) = &self.shot else { return };
         if !self.asked && ctx.input(|i| i.time) > *after {
             self.asked = true;
+            if let Some(Err(e)) = self.test_picture.as_ref().map(|p| crate::fax_file::write(&self.page, p)) {
+                eprintln!("{e}");
+            }
             ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::default()));
         }
         let img = ctx.input(|i| {
@@ -1382,6 +1484,9 @@ impl eframe::App for App {
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
         // Each drag has 40 steps, then a pause.
         let Some(&(a, b)) = self.test_drags.first() else { return };
+        if raw.time.unwrap_or(0.0) < self.test_from {
+            return;
+        }
         self.test_step += 1;
         let n = self.test_step;
         let at = |k: u32| a + (b - a) * (k.min(40) as f32 / 40.0);

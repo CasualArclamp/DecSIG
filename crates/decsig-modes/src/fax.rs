@@ -151,6 +151,7 @@ const PHASING: usize = 12;
 const ENOUGH: usize = 200;
 
 /// A part of the page with one left edge.
+#[derive(Clone)]
 struct Part {
     from: usize,
     /// The point of the raw line where the picture starts.
@@ -163,7 +164,7 @@ struct Part {
 ///
 /// The phasing signal before a chart gives the edge. Without it, the edge is the middle of the
 /// widest margin: the points that stay white in all lines.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Page {
     rows: VecDeque<Vec<u8>>,
     parts: Vec<Part>,
@@ -258,22 +259,43 @@ impl Page {
         self.at(i).map(|(e, r)| r[e..].iter().chain(&r[..e]).copied().collect())
     }
 
-    /// The end of the page in `w` x `h` pixels, with the true proportions of a chart (index of
-    /// cooperation 576: a line is 1810 times longer than high). Returns the grey levels and the
-    /// number of pixel lines in use. The newest line is at the bottom of them.
-    pub fn image(&self, w: usize, h: usize) -> (Vec<u8>, usize) {
+    /// All lines of the page as grey levels, one pixel line for each. The width gives the true
+    /// proportions of a chart.
+    pub fn full(&self) -> (Vec<u8>, [usize; 2]) {
+        let w = (std::f64::consts::PI * 576.0).round() as usize;
         let wide = self.dark.len();
-        if wide == 0 || w == 0 {
+        let mut out = Vec::with_capacity(w * self.len());
+        for r in (0..self.len()).filter_map(|i| self.row(i)) {
+            out.extend((0..w).map(|x| {
+                let c = ((x as f32 + 0.5) * wide as f32 / w as f32 - 0.5).clamp(0.0, wide as f32 - 1.0);
+                let (k, u) = (c as usize, c.fract());
+                (f32::from(r[k]) * (1.0 - u) + f32::from(r[(k + 1).min(wide - 1)]) * u).round() as u8
+            }));
+        }
+        (out, [w, self.len()])
+    }
+
+    /// Lines of the page for each pixel line of a picture `w` pixels wide.
+    pub fn step(w: usize) -> f64 {
+        std::f64::consts::PI * 576.0 / w.max(1) as f64
+    }
+
+    /// The page without its last `back` lines, in `w` x `h` pixels, with the true proportions of a chart (index of
+    /// cooperation 576: a line is 1810 times longer than high). Returns the grey levels and the
+    /// number of pixel lines in use. The last line is at the bottom of them.
+    pub fn image(&self, w: usize, h: usize, back: usize) -> (Vec<u8>, usize) {
+        let wide = self.dark.len();
+        let lines = self.rows.len().saturating_sub(back);
+        if lines == 0 || w == 0 {
             return (vec![], 0);
         }
-        // Lines of the page for each pixel line.
-        let step = std::f64::consts::PI * 576.0 / w as f64;
-        let used = ((self.rows.len() as f64 / step).ceil() as usize).min(h);
+        let step = Self::step(w);
+        let used = ((lines as f64 / step).ceil() as usize).min(h);
         let mut out = vec![0; w * used];
         let mut sum = vec![0f32; wide];
         for y in 0..used {
-            let end = self.rows.len() as f64 - (used - 1 - y) as f64 * step;
-            let b = (end.ceil() as usize).clamp(1, self.rows.len());
+            let end = lines as f64 - (used - 1 - y) as f64 * step;
+            let b = (end.ceil() as usize).clamp(1, lines);
             let a = ((end - step).max(0.0) as usize).min(b - 1);
             sum.fill(0.0);
             for (e, r) in (a..b).filter_map(|i| self.at(i)) {
@@ -414,13 +436,24 @@ mod tests {
     }
 
     #[test]
+    fn the_view_stays_when_new_lines_come() {
+        let mut p = Page::default();
+        (0..900).for_each(|k| p.push(vec![(k % 250) as u8; WIDTH]));
+        let old = p.image(600, 100, 300);
+        (0..40).for_each(|_| p.push(vec![9; WIDTH]));
+        assert!(old == p.image(600, 100, 340) && old != p.image(600, 100, 300));
+        assert_eq!(old.1, 100);
+        assert_eq!(p.image(600, 100, 940).1, 0);
+    }
+
+    #[test]
     fn the_image_has_the_proportions_of_a_chart() {
         let mut p = Page::default();
         (0..905).for_each(|k| p.push(vec![if k == 904 { 0 } else { 200 }; WIDTH]));
-        let (v, used) = p.image(905, 1000);
+        let (v, used) = p.image(905, 1000, 0);
         assert!((450..=453).contains(&used), "{used}");
         assert_eq!(v.len(), 905 * used);
         assert!(v[0] == 200 && v[905 * used - 1] < 150);
-        assert_eq!(p.image(300, 40).1, 40);
+        assert_eq!(p.image(300, 40, 0).1, 40);
     }
 }

@@ -48,6 +48,8 @@ Get the program for Windows or Linux from the
 - Select "Radio" for an SDR receiver, then "Start". Click the band strip to tune. Turn the wheel
   on the strip to zoom.
 - "Stop" stops the file, the sound card or the receiver.
+- Weather fax: "Save PNG" above the picture saves all its lines. Use the wheel, a drag or the bar at
+  the right to see earlier lines. Double-click the picture to follow the newest line.
 - "History" in the DECODER panel shows the earlier messages.
 - Select a code in the DECODER panel to read raw bits: ASCII, ITA1, ITA2, MTK-2,
   CCIR 476, hex or binary. "Auto" finds the correct code, start bit, bit order and

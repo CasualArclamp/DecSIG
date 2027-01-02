@@ -1,7 +1,7 @@
 // made by CasualArclamp
 //! The DecSIG window.
 //!
-//! decsig-gui [FILE] [--kiwi HOST:PORT --khz F] [--radio NAME --khz F --rate SPS --span HZ --address HOST:PORT --file FIRMWARE --converter MHZ] [--card NAME --feed audio|right|iq|qi] [--iq | --audio] [--shot FILE.png --after S] [--receivers] [--monitor VOLUME] [--size W,H] [--code strings|ascii|ita2|...]
+//! decsig-gui [FILE] [--kiwi HOST:PORT --khz F] [--radio NAME --khz F --rate SPS --span HZ --address HOST:PORT --file FIRMWARE --converter MHZ] [--card NAME --feed audio|right|iq|qi] [--iq | --audio] [--shot FILE.png --after S] [--receivers] [--monitor VOLUME] [--size W,H] [--picture FILE.png] [--code strings|ascii|ita2|...]
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 /// The tests use many large blocks of memory for a short time. The allocator of the system
@@ -13,6 +13,7 @@ mod aircraft;
 mod app;
 mod bands;
 mod coast;
+mod fax_file;
 mod freq_display;
 mod history;
 mod look;
@@ -58,6 +59,8 @@ fn main() -> eframe::Result {
     // Test drags, "X0,Y0,X1,Y1" with ";" between them. "+" at the end keeps the button down.
     let drags = value("--drag").unwrap_or_default();
     let monitor = value("--monitor").and_then(|v| v.parse().ok());
+    let picture = value("--picture").map(Into::into);
+    let from = value("--drag-at").and_then(|v| v.parse().ok()).unwrap_or(0.0);
     let right = a.iter().any(|v| v == "--right");
     let history = a.iter().any(|v| v == "--history");
     let about = a.iter().any(|v| v == "--about");
@@ -93,6 +96,8 @@ fn main() -> eframe::Result {
             let mut app = app;
             app.test_drop = !drags.ends_with('+');
             app.test_right = right;
+            app.test_from = from;
+            app.test_picture = picture;
             for d in drags.trim_end_matches('+').split(';') {
                 let v: Vec<f32> = d.split(',').filter_map(|v| v.parse().ok()).collect();
                 if let [a, b, c, d] = v[..] {
